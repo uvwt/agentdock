@@ -643,3 +643,82 @@ func TestLoadLegacyTaskJSONIgnoresRemovedEvolutionFields(t *testing.T) {
 		t.Fatalf("phase = %s, want %s", reviewed.Phase, PhaseCloseout)
 	}
 }
+
+func TestCreateAllowsVersionlessSourceTemplatesAndPreservesLegacyVersion(t *testing.T) {
+	store, err := New(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	task, err := store.Create(
+		"Versionless template task",
+		"create task without template version",
+		[]string{"verified"},
+		[]TaskStepInput{{ID: "run", Title: "Run"}},
+		[]TemplateReference{{ID: "deploy.service", Hash: "sha256:deploy"}},
+	)
+	if err != nil {
+		t.Fatalf("Create() should allow empty template version: %v", err)
+	}
+	if len(task.SourceTemplates) != 1 || task.SourceTemplates[0].ID != "deploy.service" || task.SourceTemplates[0].Version != "" {
+		t.Fatalf("unexpected source templates: %#v", task.SourceTemplates)
+	}
+	foundTemplateEvent := false
+	for _, event := range task.Events {
+		if event.Type == "templates_selected" {
+			foundTemplateEvent = true
+			if event.Summary != "deploy.service" {
+				t.Fatalf("templates_selected summary = %q, want %q", event.Summary, "deploy.service")
+			}
+		}
+	}
+	if !foundTemplateEvent {
+		t.Fatalf("expected templates_selected event in %#v", task.Events)
+	}
+
+	if _, err := store.Create(
+		"Missing template id",
+		"reject empty source template id",
+		[]string{"rejected"},
+		[]TaskStepInput{{ID: "run", Title: "Run"}},
+		[]TemplateReference{{ID: "   ", Hash: "sha256:missing"}},
+	); err == nil {
+		t.Fatal("Create() should reject empty source template id")
+	}
+
+	// 验证磁盘上旧版带 version 的 Task JSON 读取后仍完整保留向后兼容字段。
+	legacyID := "tsk_0123456789abc002"
+	legacyJSON := `{
+  "schema_version": 1,
+  "id": "tsk_0123456789abc002",
+  "title": "Legacy versioned template task",
+  "goal": "keep reading legacy version fields",
+  "status": "active",
+  "phase": "execute",
+  "conditions": [{"id": "cond_01", "text": "readable", "created_at": "2026-08-15T10:00:00Z"}],
+  "source_templates": [{"id": "deploy.service", "version": "1.2.3", "hash": "sha256:legacy"}],
+  "template": {
+    "id": "deploy.service",
+    "version": "1.2.3",
+    "hash": "sha256:legacy",
+    "selected_reason": "matched",
+    "candidates": [{"id": "deploy.service", "version": "1.2.3", "score": 95, "reason": "exact"}]
+  },
+  "steps": [{"id": "work", "title": "Work", "phase": "execute", "status": "in_progress", "updated_at": "2026-08-15T10:01:00Z"}],
+  "events": [{"type": "created", "summary": "task created", "created_at": "2026-08-15T10:00:00Z"}],
+  "created_at": "2026-08-15T10:00:00Z",
+  "updated_at": "2026-08-15T10:01:00Z"
+}`
+	if err := os.WriteFile(filepath.Join(store.Root(), legacyID+".json"), []byte(legacyJSON), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	loaded, err := store.Get(legacyID)
+	if err != nil {
+		t.Fatalf("Get() failed on legacy versioned task JSON: %v", err)
+	}
+	if len(loaded.SourceTemplates) != 1 || loaded.SourceTemplates[0].ID != "deploy.service" || loaded.SourceTemplates[0].Version != "1.2.3" {
+		t.Fatalf("legacy source_templates not preserved: %#v", loaded.SourceTemplates)
+	}
+	if loaded.Template == nil || loaded.Template.Version != "1.2.3" || len(loaded.Template.Candidates) != 1 || loaded.Template.Candidates[0].Version != "1.2.3" {
+		t.Fatalf("legacy template selection not preserved: %#v", loaded.Template)
+	}
+}

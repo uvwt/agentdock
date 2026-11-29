@@ -135,3 +135,60 @@ func TestWorkflowTemplateMatchIsOnlyTemplateDiscoveryEntrypoint(t *testing.T) {
 		t.Fatal("task_manage template_match should not be callable")
 	}
 }
+
+func TestWorkflowTemplateFlattenedMCPContractLifecycle(t *testing.T) {
+	rt, _ := newCodeToolsRuntime(t)
+	template := map[string]any{
+		"id":                    "deploy.flat",
+		"title":                 "Flat deploy",
+		"completion_conditions": []string{"service healthy"},
+		"steps":                 []map[string]any{{"id": "deploy", "title": "Deploy", "phase": "execute"}},
+	}
+
+	published, err := rt.Call(context.Background(), "workflow_template_manage", map[string]any{
+		"action":   "publish",
+		"template": template,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertToolResultMatchestestOutputSchema(t, "workflow_template_manage", published)
+
+	listed, err := rt.Call(context.Background(), "workflow_template_manage", map[string]any{"action": "list"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertToolResultMatchestestOutputSchema(t, "workflow_template_manage", listed)
+
+	loaded, err := rt.Call(context.Background(), "workflow_template_manage", map[string]any{
+		"action":      "get",
+		"template_id": "deploy.flat",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertToolResultMatchestestOutputSchema(t, "workflow_template_manage", loaded)
+
+	deleted, err := rt.Call(context.Background(), "workflow_template_manage", map[string]any{
+		"action":      "delete",
+		"template_id": "deploy.flat",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertToolResultMatchestestOutputSchema(t, "workflow_template_manage", deleted)
+	if deleted["deleted"] != true || deleted["template_id"] != "deploy.flat" {
+		t.Fatalf("unexpected delete result: %#v", deleted)
+	}
+
+	// 旧版 retire、template_version、template_status 应在严格输入契约层直接被拒绝。
+	for _, legacyArgs := range []map[string]any{
+		{"action": "retire", "template_id": "deploy.flat"},
+		{"action": "list", "template_status": "active"},
+		{"action": "get", "template_id": "deploy.flat", "template_version": "1.0.0"},
+	} {
+		if _, err := rt.Call(context.Background(), "workflow_template_manage", legacyArgs); err == nil {
+			t.Fatalf("legacy args should be rejected by input schema: %#v", legacyArgs)
+		}
+	}
+}

@@ -38,17 +38,13 @@ func newTaskTestServiceAt(t *testing.T, root string) (*Service, string) {
 func newWorkflowTemplateNexusTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
 	templates := map[string]taskstate.Template{}
-	key := func(id, version string) string { return id + "@" + version }
 	write := func(w http.ResponseWriter, payload map[string]any) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(payload)
 	}
-	listSummaries := func(status taskstate.TemplateStatus) []map[string]any {
+	listSummaries := func() []map[string]any {
 		items := []map[string]any{}
 		for _, template := range templates {
-			if status != "" && template.Status != status {
-				continue
-			}
 			items = append(items, compactTemplateSummary(template))
 		}
 		return items
@@ -57,9 +53,6 @@ func newWorkflowTemplateNexusTestServer(t *testing.T) *httptest.Server {
 		query := strings.ToLower(goal + " " + device + " " + taskType)
 		candidates := []taskstate.TemplateCandidate{}
 		for _, template := range templates {
-			if template.Status != taskstate.TemplateActive {
-				continue
-			}
 			score := 0
 			reasons := []string{}
 			for _, keyword := range template.Match.Keywords {
@@ -81,7 +74,7 @@ func newWorkflowTemplateNexusTestServer(t *testing.T) *httptest.Server {
 				}
 			}
 			if score > 0 {
-				candidates = append(candidates, taskstate.TemplateCandidate{ID: template.ID, Version: template.Version, Score: score, Reason: strings.Join(reasons, ", ")})
+				candidates = append(candidates, taskstate.TemplateCandidate{ID: template.ID, Score: score, Reason: strings.Join(reasons, ", ")})
 			}
 		}
 		return candidates
@@ -93,7 +86,12 @@ func newWorkflowTemplateNexusTestServer(t *testing.T) *httptest.Server {
 			w.WriteHeader(http.StatusMethodNotAllowed)
 			return
 		}
-		items := listSummaries(taskstate.TemplateStatus(r.URL.Query().Get("status")))
+		if r.URL.RawQuery != "" {
+			w.WriteHeader(http.StatusBadRequest)
+			write(w, map[string]any{"error": map[string]any{"message": "unexpected query parameters: " + r.URL.RawQuery}})
+			return
+		}
+		items := listSummaries()
 		write(w, map[string]any{"ok": true, "items": items, "templates": items, "count": len(items)})
 	})
 	mux.HandleFunc("/v1/workflow-templates/publish", func(w http.ResponseWriter, r *http.Request) {
@@ -110,22 +108,14 @@ func newWorkflowTemplateNexusTestServer(t *testing.T) *httptest.Server {
 			return
 		}
 		template := req.Template
-		if _, exists := templates[key(template.ID, template.Version)]; exists {
-			w.WriteHeader(http.StatusConflict)
-			write(w, map[string]any{"error": map[string]any{"message": "published template version is immutable"}})
+		if strings.TrimSpace(template.ID) == "" {
+			w.WriteHeader(http.StatusBadRequest)
+			write(w, map[string]any{"error": map[string]any{"message": "template id is required"}})
 			return
 		}
-		for existingKey, existing := range templates {
-			if existing.ID == template.ID && existing.Status == taskstate.TemplateActive {
-				existing.Status = taskstate.TemplateRetired
-				templates[existingKey] = existing
-			}
-		}
-		template.Status = taskstate.TemplateActive
-		template.Hash = "sha256:" + template.ID + "@" + template.Version
-		template.RetiredAt = nil
-		templates[key(template.ID, template.Version)] = template
-		write(w, map[string]any{"ok": true, "template": template, "template_summary": compactTemplateSummary(template)})
+		template.Hash = "sha256:" + template.ID + ":" + template.Title
+		templates[template.ID] = template
+		write(w, map[string]any{"ok": true, "action": "publish", "template_id": template.ID, "template": template, "template_summary": compactTemplateSummary(template)})
 	})
 	mux.HandleFunc("/v1/workflow-templates/vector-index", func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet {
@@ -146,30 +136,27 @@ func newWorkflowTemplateNexusTestServer(t *testing.T) *httptest.Server {
 	})
 	mux.HandleFunc("/v1/workflow-templates/", func(w http.ResponseWriter, r *http.Request) {
 		parts := strings.Split(strings.Trim(strings.TrimPrefix(r.URL.Path, "/v1/workflow-templates/"), "/"), "/")
-		if len(parts) < 2 {
+		if len(parts) != 1 || parts[0] == "" {
 			w.WriteHeader(http.StatusBadRequest)
+			write(w, map[string]any{"error": map[string]any{"message": "expected /v1/workflow-templates/{id}"}})
 			return
 		}
-		id, version := parts[0], parts[1]
-		template, ok := templates[key(id, version)]
+		id := parts[0]
+		template, ok := templates[id]
 		if !ok {
-			w.WriteHeader(http.StatusBadRequest)
+			w.WriteHeader(http.StatusNotFound)
 			write(w, map[string]any{"error": map[string]any{"message": "template not found"}})
 			return
 		}
-		if r.Method == http.MethodPost && len(parts) == 3 && parts[2] == "retire" {
-			if template.Status != taskstate.TemplateActive {
-				w.WriteHeader(http.StatusBadRequest)
-				write(w, map[string]any{"error": map[string]any{"message": "template is not active"}})
-				return
-			}
-			template.Status = taskstate.TemplateRetired
-			templates[key(id, version)] = template
-		} else if r.Method != http.MethodGet || len(parts) != 2 {
+		switch r.Method {
+		case http.MethodGet:
+			write(w, map[string]any{"ok": true, "action": "get", "template": template, "template_summary": compactTemplateSummary(template)})
+		case http.MethodDelete:
+			delete(templates, id)
+			write(w, map[string]any{"ok": true, "action": "delete", "template_id": id, "deleted": true})
+		default:
 			w.WriteHeader(http.StatusMethodNotAllowed)
-			return
 		}
-		write(w, map[string]any{"ok": true, "template": template, "template_summary": compactTemplateSummary(template)})
 	})
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if got := r.Header.Get("Authorization"); got != "Bearer test-device-token" {

@@ -83,7 +83,11 @@ func (s *Store) CreateWithContext(title, goal, project, device string, condition
 	if len(templateRefs) > 0 {
 		ids := make([]string, 0, len(templateRefs))
 		for _, ref := range templateRefs {
-			ids = append(ids, ref.ID+"@"+ref.Version)
+			if ref.Version != "" {
+				ids = append(ids, ref.ID+"@"+ref.Version)
+				continue
+			}
+			ids = append(ids, ref.ID)
 		}
 		appendTaskEvent(&task, Event{Type: "templates_selected", Summary: strings.Join(ids, ", "), CreatedAt: now})
 	}

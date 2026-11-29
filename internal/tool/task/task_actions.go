@@ -11,7 +11,7 @@ import (
 
 var taskActions = []string{"create", "list", "get", "checkpoint", "block", "resume", "final_review", "complete"}
 
-var workflowTemplateActions = []string{"publish", "retire", "list", "get", "get_many", "match", "vector_index"}
+var workflowTemplateActions = []string{"publish", "delete", "list", "get", "get_many", "match", "vector_index"}
 
 type taskManageInput struct {
 	Action               string
@@ -39,8 +39,6 @@ type workflowTemplateInput struct {
 	Action               string
 	TemplateID           string
 	TemplateIDs          []string
-	TemplateVersion      string
-	TemplateStatus       string
 	Goal                 string
 	Device               string
 	Type                 string
@@ -97,8 +95,6 @@ func normalizeWorkflowRequest(request WorkflowRequest) workflowTemplateInput {
 		Action:             strings.ToLower(strings.TrimSpace(request.Action)),
 		TemplateID:         strings.TrimSpace(request.TemplateID),
 		TemplateIDs:        append([]string(nil), request.TemplateIDs...),
-		TemplateVersion:    strings.TrimSpace(request.TemplateVersion),
-		TemplateStatus:     strings.TrimSpace(request.TemplateStatus),
 		Goal:               request.Goal,
 		Device:             request.Device,
 		Type:               request.Type,
@@ -117,13 +113,8 @@ func normalizeWorkflowRequest(request WorkflowRequest) workflowTemplateInput {
 	return input
 }
 
-func (input workflowTemplateInput) escapedTemplatePath(action string) string {
-	id := url.PathEscape(input.TemplateID)
-	version := url.PathEscape(input.TemplateVersion)
-	if action == "" {
-		return fmt.Sprintf("/v1/workflow-templates/%s/%s", id, version)
-	}
-	return fmt.Sprintf("/v1/workflow-templates/%s/%s/%s", id, version, action)
+func workflowTemplatePath(id string) string {
+	return "/v1/workflow-templates/" + url.PathEscape(strings.TrimSpace(id))
 }
 
 func (input *workflowTemplateInput) applyTemplateGuardrails() {
@@ -148,7 +139,7 @@ func (s *Service) Manage(ctx context.Context, request ManageRequest) (Result, er
 			return nil, taskToolError(fmt.Errorf("template_id and source_template_ids cannot be used together"))
 		}
 		if input.TemplateID != "" {
-			template, fetchErr := s.nexusActiveWorkflowTemplate(ctx, input.TemplateID)
+			template, fetchErr := s.nexusWorkflowTemplate(ctx, input.TemplateID)
 			if fetchErr != nil {
 				return nil, fetchErr
 			}
@@ -165,7 +156,7 @@ func (s *Service) Manage(ctx context.Context, request ManageRequest) (Result, er
 			if len(steps) == 0 || len(conditions) == 0 {
 				return nil, toolErrorDetails("TEMPLATE_COMPOSITION_REQUIRED", "multiple source templates require composed steps and completion_conditions", "validation", map[string]any{"source_template_ids": input.SourceTemplateIDs})
 			}
-			templates, fetchErr := s.nexusActiveWorkflowTemplates(ctx, input.SourceTemplateIDs)
+			templates, fetchErr := s.nexusWorkflowTemplates(ctx, input.SourceTemplateIDs)
 			if fetchErr != nil {
 				return nil, fetchErr
 			}

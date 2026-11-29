@@ -55,8 +55,9 @@ func normalizeTemplateReferences(values []TemplateReference) ([]TemplateReferenc
 		value.ID = strings.TrimSpace(value.ID)
 		value.Version = strings.TrimSpace(value.Version)
 		value.Hash = strings.TrimSpace(value.Hash)
-		if value.ID == "" || value.Version == "" {
-			return nil, errors.New("source template id and version are required")
+		// 新版扁平 Workflow 模板不再要求版本号，仅校验模板 id 非空；旧任务中的 version 仍保留透传。
+		if value.ID == "" {
+			return nil, errors.New("source template id is required")
 		}
 		if _, exists := seen[value.ID]; exists {
 			return nil, fmt.Errorf("duplicate source template %q", value.ID)
