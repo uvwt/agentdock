@@ -379,13 +379,17 @@ func TestAgentDockContextRequiresBearerEvenOnLoopback(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new runtime: %v", err)
 	}
+	t.Cleanup(func() { _ = runtime.Close() })
 	handler := agentDockContextHandler(mcp.NewServer(runtime, cfg), cfg, auth.NewOAuthStore())
 
-	req := httptest.NewRequest(http.MethodGet, "/capabilities/context", nil)
+	req := newLocalRuntimeRequest(http.MethodGet, "/context", nil)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, req)
 	if recorder.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusUnauthorized)
+	}
+	if !strings.HasPrefix(recorder.Header().Get("WWW-Authenticate"), "Bearer") {
+		t.Fatalf("WWW-Authenticate = %q, want Bearer challenge", recorder.Header().Get("WWW-Authenticate"))
 	}
 }
 
@@ -396,9 +400,10 @@ func TestAgentDockContextAcceptsBearer(t *testing.T) {
 	if err != nil {
 		t.Fatalf("new runtime: %v", err)
 	}
+	t.Cleanup(func() { _ = runtime.Close() })
 	handler := agentDockContextHandler(mcp.NewServer(runtime, cfg), cfg, auth.NewOAuthStore())
 
-	req := httptest.NewRequest(http.MethodGet, "/capabilities/context", nil)
+	req := newLocalRuntimeRequest(http.MethodGet, "/context", nil)
 	req.Header.Set("Authorization", "Bearer secret-token")
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, req)

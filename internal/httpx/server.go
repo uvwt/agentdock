@@ -68,7 +68,7 @@ func Serve(ctx context.Context, server *mcp.Server, runtime runtimeapi.Runtime, 
 }
 func warnIfUnauthenticatedPublicExposure(cfg config.Config) {
 	// 当通过 AGENTDOCK_SERVER_URL（含 Quick Tunnel / 反向代理）暴露公网地址却未配置
-	// AGENTDOCK_AUTH_TOKEN 或 OAuth 时，必须打显式告警：Runtime API 会拒绝所有请求，
+	// AGENTDOCK_AUTH_TOKEN 或 OAuth 时，必须打显式告警：Runtime API 与 /context 会拒绝所有请求，
 	// 但 /mcp 仍可能被未授权公网流量访问。
 	if cfg.AuthRequired() {
 		return
@@ -78,7 +78,7 @@ func warnIfUnauthenticatedPublicExposure(cfg config.Config) {
 		return
 	}
 	slog.Warn(
-		"SECURITY WARNING: AgentDock has a public server URL configured without AGENTDOCK_AUTH_TOKEN or OAuth; unauthenticated Runtime API requests are blocked, set AGENTDOCK_AUTH_TOKEN or enable OAuth immediately",
+		"SECURITY WARNING: AgentDock has a public server URL configured without AGENTDOCK_AUTH_TOKEN or OAuth; unauthenticated Runtime API and /context requests are blocked, set AGENTDOCK_AUTH_TOKEN or enable OAuth immediately",
 		"server_url", serverURL,
 		"host", cfg.Host,
 		"port", cfg.Port,

@@ -36,38 +36,15 @@ func registerRuntimeAPI(mux *http.ServeMux, runtime runtimeapi.Runtime, cfg conf
 }
 
 func runtimeAPIHandler(runtime runtimeapi.Runtime, cfg config.Config, oauthStore *auth.OAuthStore) http.HandlerFunc {
-	authorizer := auth.Bearer{Token: cfg.AuthToken}
-	authRequired := cfg.AuthRequired()
-	publicURLConfigured := strings.TrimSpace(cfg.OAuthServerURL) != ""
+	guard := newRuntimeAccessGuard(cfg, oauthStore)
 	return func(w http.ResponseWriter, r *http.Request) {
 		if !runtimeapi.MethodAllowed(r.Method, r.URL.Path) {
 			w.Header().Set("Allow", runtimeapi.AllowHeader(r.URL.Path))
 			writeRuntimeAPIError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
 			return
 		}
-		if !authRequired {
-			// 已配置公网 Origin（如 Quick Tunnel / 反向代理）但未启用认证时，
-			// 绝不允许任何无凭证请求触达管理面，防止公网或本地回环中继越权调用。
-			if publicURLConfigured {
-				writeRuntimeAPIError(w, http.StatusForbidden, "AUTH_REQUIRED_FOR_PUBLIC_EXPOSURE", "runtime API requires authentication when AGENTDOCK_SERVER_URL is configured")
-				return
-			}
-			if !isDirectLoopbackRequest(r) {
-				writeRuntimeAPIError(w, http.StatusForbidden, "LOCAL_ACCESS_REQUIRED", "runtime API requires local access or authentication")
-				return
-			}
-		} else {
-			if !validateRuntimeRequestOriginAndHost(r, cfg) {
-				writeRuntimeAPIError(w, http.StatusForbidden, "UNTRUSTED_ORIGIN_OR_HOST", "runtime API rejected untrusted Host or Origin")
-				return
-			}
-			staticOK := cfg.AuthToken != "" && authorizer.Authorized(r)
-			oauthOK := authorizedOAuth(r, cfg, oauthStore)
-			if !staticOK && !oauthOK {
-				setBearerChallenge(w, cfg, r, strings.TrimSpace(r.Header.Get("Authorization")) != "")
-				writeRuntimeAPIError(w, http.StatusUnauthorized, "UNAUTHORIZED", "unauthorized")
-				return
-			}
+		if !guard.authorize(w, r, "runtime API") {
+			return
 		}
 
 		if runtimeRequiresJSONContentType(r) && !hasJSONContentType(r) {
