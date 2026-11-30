@@ -59,13 +59,16 @@ func TestOAuthRefreshDiagnosticsLogSanitizedReasons(t *testing.T) {
 		t.Fatalf("GetByRefresh(future generation) = (%v, %v), want (nil, nil)", info, err)
 	}
 
-	// 4. 重放旧代际 refresh token -> 吊销整条授权链
+	// 4. 宽限期内首次重试 N-1 代 refresh_token -> 安全收敛放行（refresh_grace_accepted），推进到第 3 代
+	graceThird := refreshWithFramework(t, manager, clientID, ctx, first.Refresh)
+
+	// 5. 再次提交已落到 N-2 的第 1 代 refresh_token -> 立即吊销整条授权链（refresh_replay_revoked）
 	if info, err := store.GetByRefresh(ctx, first.Refresh); err != nil || info != nil {
 		t.Fatalf("GetByRefresh(replay) = (%v, %v), want (nil, nil)", info, err)
 	}
 
-	// 5. 吊销后再次使用当前代际 -> grant_revoked
-	if info, err := store.GetByRefresh(ctx, second.Refresh); err != nil || info != nil {
+	// 6. 吊销后再次使用当前代际 -> grant_revoked
+	if info, err := store.GetByRefresh(ctx, graceThird.Refresh); err != nil || info != nil {
 		t.Fatalf("GetByRefresh(revoked) = (%v, %v), want (nil, nil)", info, err)
 	}
 
@@ -134,6 +137,8 @@ func TestOAuthRefreshDiagnosticsLogSanitizedReasons(t *testing.T) {
 		first.Refresh,
 		second.Access,
 		second.Refresh,
+		graceThird.Access,
+		graceThird.Refresh,
 		badRefresh,
 		futureRefresh,
 		missingRefresh,
@@ -161,6 +166,7 @@ func TestOAuthRefreshDiagnosticsLogSanitizedReasons(t *testing.T) {
 		"resource_mismatch",
 		"client_mismatch",
 		"generation_mismatch",
+		"refresh_grace_accepted",
 		"refresh_replay_revoked",
 		"grant_revoked",
 		"grant_missing",
@@ -172,11 +178,22 @@ func TestOAuthRefreshDiagnosticsLogSanitizedReasons(t *testing.T) {
 		}
 	}
 
+	graceRecord := findAuthLogRecord(records, "OAuth refresh token accepted in grace window", "refresh_grace_accepted")
+	if graceRecord == nil {
+		t.Fatalf("missing refresh_grace_accepted record:\n%s", rawLogs)
+	}
+	if graceRecord["token_generation"] != float64(1) || graceRecord["current_generation"] != float64(2) {
+		t.Fatalf("unexpected grace generation fields: %#v", graceRecord)
+	}
+	if _, ok := graceRecord["elapsed_since_rotation_ms"].(float64); !ok {
+		t.Fatalf("missing numeric elapsed_since_rotation_ms: %#v", graceRecord)
+	}
+
 	replayRecord := findAuthLogRecord(records, "OAuth refresh token rejected", "refresh_replay_revoked")
 	if replayRecord == nil {
 		t.Fatalf("missing refresh_replay_revoked record:\n%s", rawLogs)
 	}
-	if replayRecord["token_generation"] != float64(1) || replayRecord["current_generation"] != float64(2) {
+	if replayRecord["token_generation"] != float64(1) || replayRecord["current_generation"] != float64(3) {
 		t.Fatalf("unexpected replay generation fields: %#v", replayRecord)
 	}
 	if _, ok := replayRecord["seconds_since_refresh"].(float64); !ok {

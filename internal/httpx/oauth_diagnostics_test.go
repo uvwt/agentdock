@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/uvwt/agentdock/internal/auth"
@@ -76,7 +77,27 @@ func TestOAuthTokenDiagnosticsLogSanitizedErrorsAndNeverLeakSecrets(t *testing.T
 		t.Fatal(err)
 	}
 
-	// 3. 重放旧 refresh_token -> 400 invalid_grant
+	// 3. 30s 宽限期内首次提交 N-1 refresh_token -> 200 安全收敛（refresh_grace_accepted），同时上一代 access 仍可访问 /mcp
+	graceResp := postTokenRequest(t, cfg, store, url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {tokens.RefreshToken},
+		"client_id":     {registeredClientID},
+		"resource":      {resource},
+	})
+	if graceResp.Code != http.StatusOK {
+		t.Fatalf("grace refresh status = %d, body = %s", graceResp.Code, graceResp.Body.String())
+	}
+	var graceRefreshed struct {
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+	}
+	if err := json.Unmarshal(graceResp.Body.Bytes(), &graceRefreshed); err != nil {
+		t.Fatal(err)
+	}
+	assertAuthorizedAccessToken(t, cfg, store, refreshed.AccessToken)
+	assertAuthorizedAccessToken(t, cfg, store, graceRefreshed.AccessToken)
+
+	// 4. 同周期再次重放旧 refresh_token（此时已是 N-2 且超出宽限次数）-> 400 invalid_grant 并吊销整条 Grant
 	replayResp := postTokenRequest(t, cfg, store, url.Values{
 		"grant_type":    {"refresh_token"},
 		"refresh_token": {tokens.RefreshToken},
@@ -84,6 +105,16 @@ func TestOAuthTokenDiagnosticsLogSanitizedErrorsAndNeverLeakSecrets(t *testing.T
 		"resource":      {resource},
 	})
 	assertOAuthError(t, replayResp, http.StatusBadRequest, "invalid_grant")
+	revokedCurrentReq := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	revokedCurrentReq.Header.Set("Authorization", "Bearer "+graceRefreshed.AccessToken)
+	if authorizedOAuth(revokedCurrentReq, cfg, store) {
+		t.Fatal("current access token remained valid after refresh replay revocation")
+	}
+	revokedGraceReq := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+	revokedGraceReq.Header.Set("Authorization", "Bearer "+refreshed.AccessToken)
+	if authorizedOAuth(revokedGraceReq, cfg, store) {
+		t.Fatal("previous grace access token remained valid after refresh replay revocation")
+	}
 
 	// 4. 不支持的 grant_type -> 400 unsupported_grant_type
 	secretGrantType := "secret_custom_grant_value"
@@ -120,6 +151,8 @@ func TestOAuthTokenDiagnosticsLogSanitizedErrorsAndNeverLeakSecrets(t *testing.T
 		tokens.RefreshToken,
 		refreshed.AccessToken,
 		refreshed.RefreshToken,
+		graceRefreshed.AccessToken,
+		graceRefreshed.RefreshToken,
 		registeredClientID,
 		secretValue,
 		secretGrantType,
@@ -135,6 +168,12 @@ func TestOAuthTokenDiagnosticsLogSanitizedErrorsAndNeverLeakSecrets(t *testing.T
 	records := parseHTTPXLogRecords(t, rawLogs)
 	if !hasHTTPXLogMatch(records, "OAuth token issued", "grant_type", "refresh_token") {
 		t.Fatalf("missing OAuth token issued log for refresh_token:\n%s", rawLogs)
+	}
+	if !hasHTTPXLogMatch(records, "OAuth refresh token accepted in grace window", "reason", "refresh_grace_accepted") {
+		t.Fatalf("missing refresh_grace_accepted log:\n%s", rawLogs)
+	}
+	if !hasHTTPXLogMatch(records, "OAuth refresh token rejected", "reason", "refresh_replay_revoked") {
+		t.Fatalf("missing refresh_replay_revoked log:\n%s", rawLogs)
 	}
 	if !hasHTTPXLogMatch(records, "OAuth token response error", "oauth_error", "invalid_grant") {
 		t.Fatalf("missing OAuth token response error log for invalid_grant:\n%s", rawLogs)
@@ -213,4 +252,72 @@ func hasHTTPXLogMatch(records []map[string]any, msg, field, value string) bool {
 		}
 	}
 	return false
+}
+
+func TestOAuthTokenHTTPConcurrentRefreshAndInFlightMCPAccess(t *testing.T) {
+	t.Setenv("AGENTDOCK_OAUTH_PASSWORD", "")
+	t.Setenv("AGENTDOCK_OAUTH_TOKEN_SECRET", "token-signing-secret")
+
+	cfg := oauthTestConfig(t)
+	store := auth.NewOAuthStore()
+	clientID := oauthRegisteredClientID(t, store, oauthTestRedirect)
+	resource := cfg.OAuthServerURL + "/mcp"
+
+	authResp := issueOAuthTokenForClient(t, cfg, store, clientID, url.Values{
+		"response_type":         {"code"},
+		"client_id":             {clientID},
+		"redirect_uri":          {oauthTestRedirect},
+		"code_challenge":        {oauthTestChallenge},
+		"code_challenge_method": {"S256"},
+		"resource":              {resource},
+		"state":                 {"race-state"},
+	})
+	var initial struct {
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+	}
+	if err := json.Unmarshal(authResp.Body.Bytes(), &initial); err != nil {
+		t.Fatal(err)
+	}
+
+	// 两个并发 /oauth/token refresh 请求携带同一代 gen1 refresh_token 应全部 200 收敛且不吊销 Grant。
+	type tokenPair struct {
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+	}
+	responses := make([]*httptest.ResponseRecorder, 2)
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := range responses {
+		wg.Add(1)
+		go func(idx int) {
+			defer wg.Done()
+			<-start
+			responses[idx] = postTokenRequest(t, cfg, store, url.Values{
+				"grant_type":    {"refresh_token"},
+				"refresh_token": {initial.RefreshToken},
+				"client_id":     {clientID},
+				"resource":      {resource},
+			})
+		}(i)
+	}
+	close(start)
+	wg.Wait()
+
+	pairs := make([]tokenPair, 2)
+	for i, resp := range responses {
+		if resp.Code != http.StatusOK {
+			t.Fatalf("concurrent HTTP refresh[%d] status = %d, body = %s", i, resp.Code, resp.Body.String())
+		}
+		if err := json.Unmarshal(resp.Body.Bytes(), &pairs[i]); err != nil {
+			t.Fatal(err)
+		}
+		if pairs[i].AccessToken == "" || pairs[i].RefreshToken == "" {
+			t.Fatalf("concurrent HTTP refresh[%d] returned empty token: %#v", i, pairs[i])
+		}
+	}
+
+	// 两份并发刷新产出的 access_token（当代 + 上一代宽限）在 /mcp 鉴权中均应放行。
+	assertAuthorizedAccessToken(t, cfg, store, pairs[0].AccessToken)
+	assertAuthorizedAccessToken(t, cfg, store, pairs[1].AccessToken)
 }

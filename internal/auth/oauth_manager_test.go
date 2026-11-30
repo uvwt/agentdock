@@ -45,19 +45,26 @@ func TestOAuthFrameworkOwnsAuthorizationCodeAndRefreshLifecycle(t *testing.T) {
 	if second.Access == first.Access || second.Refresh == first.Refresh {
 		t.Fatalf("refresh did not rotate tokens: first=%#v second=%#v", first, second)
 	}
+	// 刚轮换后上一代 access_token 在 60s 宽限期内仍放行，避免在途 /mcp 请求吃 401。
+	if _, err := manager.LoadAccessToken(ctx, first.Access); err != nil {
+		t.Fatalf("previous access token rejected within grace window: %v", err)
+	}
+	// 继续正常推进到第 3 代后，第 1 代（N-2）access 与 refresh 均立即失效且触发整链吊销。
+	third := refreshWithFramework(t, manager, clientID, ctx, second.Refresh)
 	if _, err := manager.LoadAccessToken(ctx, first.Access); err == nil {
-		t.Fatal("rotated access token remained active")
+		t.Fatal("access token older than previous generation remained active")
 	}
-
-	// 重放旧代 Refresh Token 后，TokenStore 会撤销整个 token family。
 	if _, err := manager.RefreshAccessToken(ctx, refreshRequest(first.Refresh, clientID, frameworkTestResource)); err == nil {
-		t.Fatal("framework accepted a consumed refresh token")
+		t.Fatal("framework accepted an N-2 refresh token")
 	}
-	if _, err := manager.RefreshAccessToken(ctx, refreshRequest(second.Refresh, clientID, frameworkTestResource)); err == nil {
+	if _, err := manager.RefreshAccessToken(ctx, refreshRequest(third.Refresh, clientID, frameworkTestResource)); err == nil {
 		t.Fatal("current refresh token remained active after family revocation")
 	}
+	if _, err := manager.LoadAccessToken(ctx, third.Access); err == nil {
+		t.Fatal("current access token remained active after refresh-token replay")
+	}
 	if _, err := manager.LoadAccessToken(ctx, second.Access); err == nil {
-		t.Fatal("access token remained active after refresh-token replay")
+		t.Fatal("grace access token remained active after refresh-token replay")
 	}
 }
 
