@@ -30,6 +30,18 @@ const (
 
 	oauthClientIdleTTL       = 180 * 24 * time.Hour
 	oauthClientTouchInterval = 24 * time.Hour
+
+	// 上一代 access_token 的在途短宽限窗口：刷新轮换后最多保留 60 秒（且不超过其原始过期时间），
+	// 用于吸收高频刷新客户端在换新瞬间仍在途的 /mcp 请求，避免误报 401。
+	oauthPreviousAccessGraceWindow = 60 * time.Second
+
+	// 上一代 refresh_token 的短宽限窗口：仅对紧邻上一代（N-1）在轮换后 30 秒内允许受控收敛，
+	// 吸收网络断包重试与并发刷新竞态，不立即触发整条 Grant 吊销。
+	oauthRefreshGraceWindow = 30 * time.Second
+
+	// 单个正常轮换周期内允许的 N-1 宽限放行上限。
+	// 设为 1 保证一次正常轮换后最多吸收一次断包重试/并发竞争，防止在 30 秒窗口内链式无限延长宽限。
+	oauthRefreshGraceMaxUses = 1
 )
 
 type OAuthStore struct {
@@ -61,10 +73,20 @@ type OAuthGrant struct {
 	AccessIssuedAt     int64  `json:"access_issued_at,omitempty"`
 	AccessExpiresAt    int64  `json:"access_expires_at,omitempty"`
 	AccessNeverExpires bool   `json:"access_never_expires,omitempty"`
-	RefreshIssuedAt    int64  `json:"refresh_issued_at,omitempty"`
-	CurrentGeneration  uint64 `json:"current_generation"`
-	ExpiresAt          int64  `json:"expires_at"`
-	Revoked            bool   `json:"revoked,omitempty"`
+	// 上一代 access_token 宽限元数据；不保存明文，仅存哈希与截止时间，重启后仍可精确校验。
+	PreviousAccessTokenHash  string `json:"previous_access_token_hash,omitempty"`
+	PreviousAccessGeneration uint64 `json:"previous_access_generation,omitempty"`
+	PreviousAccessGraceUntil int64  `json:"previous_access_grace_until,omitempty"`
+	CreatedAt                int64  `json:"created_at,omitempty"`
+	RefreshIssuedAt          int64  `json:"refresh_issued_at,omitempty"`
+	// 最近一次刷新轮换的 Unix 毫秒时间戳；旧状态文件缺少该字段时回退到 RefreshIssuedAt*1000。
+	LastRotatedAtMs int64 `json:"last_rotated_at_ms,omitempty"`
+	// 当前宽限周期内已使用的 N-1 宽限记录；下一次正常轮换成功后自动清零。
+	RefreshGraceAnchorGen uint64 `json:"refresh_grace_anchor_gen,omitempty"`
+	RefreshGraceUsedCount uint32 `json:"refresh_grace_used_count,omitempty"`
+	CurrentGeneration     uint64 `json:"current_generation"`
+	ExpiresAt             int64  `json:"expires_at"`
+	Revoked               bool   `json:"revoked,omitempty"`
 }
 
 type OAuthClientRegistration struct {
@@ -226,17 +248,16 @@ func (s *OAuthStore) RevokeGrant(grantID string, ttl time.Duration) error {
 	}
 	grant := previous
 	grant.Revoked = true
+	clearGrantAccessGrace(&grant)
 	if grant.ExpiresAt < now.Add(ttl).Unix() {
 		grant.ExpiresAt = now.Add(ttl).Unix()
 	}
-	delete(s.accessIndex, previous.AccessTokenHash)
+	s.removeGrantAccessIndexLocked(previous)
 	s.grants[grantID] = grant
 	if err := s.persistStateLocked(); err != nil {
 		if existed {
 			s.grants[grantID] = previous
-			if previous.AccessTokenHash != "" {
-				s.accessIndex[previous.AccessTokenHash] = grantID
-			}
+			s.indexGrantAccessLocked(grantID, previous)
 		} else {
 			delete(s.grants, grantID)
 		}
@@ -247,10 +268,10 @@ func (s *OAuthStore) RevokeGrant(grantID string, ttl time.Duration) error {
 
 func (s *OAuthStore) pruneExpiredGrantsLocked(now int64) {
 	for grantID, grant := range s.grants {
-		accessAlive := !grant.Revoked && (grant.AccessNeverExpires || grant.AccessExpiresAt > now)
+		accessAlive := grantAccessAlive(grant, now)
 		refreshAlive := grant.ExpiresAt > now
 		if !accessAlive && !refreshAlive {
-			delete(s.accessIndex, grant.AccessTokenHash)
+			s.removeGrantAccessIndexLocked(grant)
 			delete(s.grants, grantID)
 		}
 	}
@@ -259,13 +280,58 @@ func (s *OAuthStore) pruneExpiredGrantsLocked(now int64) {
 func (s *OAuthStore) rebuildAccessIndexLocked() {
 	s.accessIndex = make(map[string]string, len(s.grants))
 	for grantID, grant := range s.grants {
-		if !grant.Revoked && grant.AccessTokenHash != "" {
-			s.accessIndex[grant.AccessTokenHash] = grantID
-		}
+		s.indexGrantAccessLocked(grantID, grant)
 	}
 }
 
+func (s *OAuthStore) removeGrantAccessIndexLocked(grant OAuthGrant) {
+	if grant.AccessTokenHash != "" {
+		delete(s.accessIndex, grant.AccessTokenHash)
+	}
+	if grant.PreviousAccessTokenHash != "" {
+		delete(s.accessIndex, grant.PreviousAccessTokenHash)
+	}
+}
+
+func (s *OAuthStore) indexGrantAccessLocked(grantID string, grant OAuthGrant) {
+	if grant.Revoked {
+		return
+	}
+	if grant.AccessTokenHash != "" {
+		s.accessIndex[grant.AccessTokenHash] = grantID
+	}
+	if grant.PreviousAccessTokenHash != "" && grant.PreviousAccessTokenHash != grant.AccessTokenHash {
+		s.accessIndex[grant.PreviousAccessTokenHash] = grantID
+	}
+}
+
+func clearGrantAccessGrace(grant *OAuthGrant) {
+	grant.PreviousAccessTokenHash = ""
+	grant.PreviousAccessGeneration = 0
+	grant.PreviousAccessGraceUntil = 0
+}
+
+func grantAccessAlive(grant OAuthGrant, now int64) bool {
+	if grant.Revoked {
+		return false
+	}
+	if grant.AccessNeverExpires || grant.AccessExpiresAt > now {
+		return true
+	}
+	return grant.PreviousAccessTokenHash != "" && grant.PreviousAccessGraceUntil > now
+}
+
+func (s *OAuthStore) currentSigningKey() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.signingKey
+}
+
 func (s *OAuthStore) signRefreshToken(claims refreshTokenClaims) (string, error) {
+	return signRefreshTokenWithKey(claims, s.currentSigningKey())
+}
+
+func signRefreshTokenWithKey(claims refreshTokenClaims, signingKey string) (string, error) {
 	nonce, err := RandomToken(24)
 	if err != nil {
 		return "", fmt.Errorf("generate refresh token nonce: %w", err)
@@ -276,17 +342,21 @@ func (s *OAuthStore) signRefreshToken(claims refreshTokenClaims) (string, error)
 		return "", fmt.Errorf("encode refresh token: %w", err)
 	}
 	encoded := base64.RawURLEncoding.EncodeToString(body)
-	mac := hmac.New(sha256.New, []byte(s.signingKey))
+	mac := hmac.New(sha256.New, []byte(signingKey))
 	_, _ = mac.Write([]byte("refresh:" + encoded))
 	return encoded + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil)), nil
 }
 
 func (s *OAuthStore) verifyRefreshToken(raw string) (refreshTokenClaims, bool) {
+	return verifyRefreshTokenWithKey(raw, s.currentSigningKey())
+}
+
+func verifyRefreshTokenWithKey(raw, signingKey string) (refreshTokenClaims, bool) {
 	parts := strings.Split(strings.TrimSpace(raw), ".")
 	if len(parts) != 2 {
 		return refreshTokenClaims{}, false
 	}
-	mac := hmac.New(sha256.New, []byte(s.signingKey))
+	mac := hmac.New(sha256.New, []byte(signingKey))
 	_, _ = mac.Write([]byte("refresh:" + parts[0]))
 	expected := base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 	if !hmac.Equal([]byte(expected), []byte(parts[1])) {
@@ -323,7 +393,7 @@ func (s *OAuthStore) persistStateLocked() error {
 
 func validStoredGrant(grantID string, grant OAuthGrant, now int64) bool {
 	decoded, err := base64.RawURLEncoding.DecodeString(grantID)
-	accessAlive := !grant.Revoked && (grant.AccessNeverExpires || grant.AccessExpiresAt > now)
+	accessAlive := grantAccessAlive(grant, now)
 	refreshAlive := grant.ExpiresAt > now
 	return err == nil && len(decoded) == 24 &&
 		(accessAlive || refreshAlive) &&
@@ -438,7 +508,7 @@ func (s *OAuthStore) pruneExpiredClientsLocked(now int64) int {
 	}
 	for grantID, grant := range s.grants {
 		if _, remove := expired[grant.ClientID]; remove {
-			delete(s.accessIndex, grant.AccessTokenHash)
+			s.removeGrantAccessIndexLocked(grant)
 			delete(s.grants, grantID)
 		}
 	}

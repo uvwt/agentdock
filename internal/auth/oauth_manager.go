@@ -13,7 +13,11 @@ import (
 	"github.com/go-oauth2/oauth2/v4/manage"
 )
 
-const oauthResourceExtension = "resource"
+const (
+	oauthResourceExtension           = "resource"
+	oauthRefreshSourceGenExtension   = "refresh_source_generation"
+	oauthRefreshGraceLoggedExtension = "refresh_grace_logged"
+)
 
 // NewOAuthManager 使用 go-oauth2 自带的 Manager 承担授权码签发、PKCE 校验、
 // Access Token 签发、Refresh Token 轮换和 TokenStore 生命周期。AgentDock 只保留
@@ -134,7 +138,9 @@ func (g oauthAccessGenerator) Token(_ context.Context, data *gooauth2.GenerateBa
 		if !ok || claims.GrantID != data.TokenInfo.GetUserID() {
 			return "", "", oautherrors.ErrInvalidRefreshToken
 		}
-		generation = claims.Generation + 1
+		// 正常刷新从当前代推进到 CurrentGeneration+1；N-1 宽限重试同样推进到 CurrentGeneration+1，
+		// 确保新签发的 refresh_token 严格单调递增，不与已签发的当代令牌发生代际碰撞。
+		generation = g.store.nextRefreshGeneration(claims.GrantID, claims.Generation)
 	}
 	refresh, err := g.store.signRefreshToken(refreshTokenClaims{
 		GrantID:    data.TokenInfo.GetUserID(),

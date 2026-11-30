@@ -451,37 +451,94 @@ func handleToken(w http.ResponseWriter, r *http.Request, cfg config.Config, stor
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, oauthFormBodyLimit)
 	if err := parseOAuthTokenForm(r); err != nil {
+		slog.Warn("OAuth token request rejected",
+			"oauth_error", "invalid_request",
+			"status", http.StatusBadRequest,
+			"grant_type", "unknown",
+			"has_resource", false,
+			"has_client_id", false,
+		)
 		writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": "invalid_request", "error_description": err.Error()})
 		return
 	}
 	grantType := strings.TrimSpace(r.FormValue("grant_type"))
+	resource := strings.TrimSpace(r.PostForm.Get("resource"))
+	hasResource := len(r.PostForm["resource"]) > 0
+	hasClientID := strings.TrimSpace(r.PostForm.Get("client_id")) != ""
 	if grantType != "authorization_code" && grantType != "refresh_token" {
+		slog.Warn("OAuth token request rejected",
+			"oauth_error", "unsupported_grant_type",
+			"status", http.StatusBadRequest,
+			"grant_type", sanitizedOAuthGrantType(grantType),
+			"has_resource", hasResource,
+			"has_client_id", hasClientID,
+		)
 		writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": "unsupported_grant_type"})
 		return
 	}
 	if reason := clientAuthenticationFailureReason(r, grantType, store); reason != "" {
 		// 这里只记录固定枚举原因，避免把 client secret、授权码、令牌或回调地址写入日志。
-		slog.Warn("OAuth token client rejected", "reason", reason, "grant_type", grantType)
 		status := http.StatusBadRequest
 		if _, _, ok := r.BasicAuth(); ok {
 			status = http.StatusUnauthorized
 			w.Header().Set("WWW-Authenticate", `Basic realm="oauth-token"`)
 		}
+		slog.Warn("OAuth token client rejected",
+			"oauth_error", "invalid_client",
+			"reason", reason,
+			"status", status,
+			"grant_type", grantType,
+			"has_resource", hasResource,
+			"has_client_id", hasClientID,
+		)
 		writeJSONStatus(w, status, map[string]any{"error": "invalid_client"})
 		return
 	}
 	// resource 已在授权码或 Refresh Grant 中绑定；客户端在 Token 请求中省略时沿用原绑定，
 	// 显式提供时仍由 TokenStore 校验是否与原绑定一致。
-	resource := strings.TrimSpace(r.PostForm.Get("resource"))
 	if len(r.PostForm["resource"]) == 1 && resource == "" {
+		slog.Warn("OAuth token request rejected",
+			"oauth_error", "invalid_target",
+			"status", http.StatusBadRequest,
+			"grant_type", grantType,
+			"has_resource", true,
+			"has_client_id", hasClientID,
+		)
 		writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": "invalid_target"})
 		return
 	}
 	issuer := issuerFor(cfg, r)
 	r = r.WithContext(auth.WithOAuthRequest(r.Context(), issuer, resource, strings.TrimSpace(r.PostForm.Get("client_id"))))
 	protocol := newOAuthProtocolServer(cfg, store)
+	responseErrored := false
+	protocol.SetResponseErrorHandler(func(response *oautherrors.Response) {
+		responseErrored = true
+		rawCode, oauthCode := normalizeOAuthErrorResponse(response)
+		slog.Warn("OAuth token response error",
+			"oauth_error", oauthCode,
+			"reason", rawCode,
+			"status", response.StatusCode,
+			"grant_type", grantType,
+			"has_resource", hasResource,
+			"has_client_id", hasClientID,
+		)
+	})
 	if err := protocol.HandleTokenRequest(w, r); err != nil {
-		slog.Warn("OAuth token request failed", "error", err)
+		slog.Warn("OAuth token request failed",
+			"grant_type", grantType,
+			"has_resource", hasResource,
+			"has_client_id", hasClientID,
+			"error", err,
+		)
+		return
+	}
+	if !responseErrored {
+		slog.Info("OAuth token issued",
+			"status", http.StatusOK,
+			"grant_type", grantType,
+			"has_resource", hasResource,
+			"has_client_id", hasClientID,
+		)
 	}
 }
 func parseOAuthTokenForm(r *http.Request) error {
@@ -570,14 +627,70 @@ func newOAuthProtocolServer(cfg config.Config, store *auth.OAuthStore) *oauthser
 		return "agentdock-user", nil
 	})
 	protocol.SetResponseErrorHandler(func(response *oautherrors.Response) {
-		switch response.Error {
-		case oautherrors.ErrInvalidGrant, oautherrors.ErrInvalidAuthorizeCode,
-			oautherrors.ErrInvalidRefreshToken, oautherrors.ErrExpiredRefreshToken:
-			response.Error = oautherrors.ErrInvalidGrant
-			response.StatusCode = http.StatusBadRequest
-		}
+		normalizeOAuthErrorResponse(response)
 	})
 	return protocol
+}
+
+func normalizeOAuthErrorResponse(response *oautherrors.Response) (rawCode, oauthCode string) {
+	if response == nil {
+		return "unknown_oauth_error", "unknown_oauth_error"
+	}
+	rawCode = oauthErrorEnum(response.Error)
+	switch response.Error {
+	case oautherrors.ErrInvalidGrant, oautherrors.ErrInvalidAuthorizeCode,
+		oautherrors.ErrInvalidRefreshToken, oautherrors.ErrExpiredRefreshToken:
+		response.Error = oautherrors.ErrInvalidGrant
+		response.StatusCode = http.StatusBadRequest
+	}
+	return rawCode, oauthErrorEnum(response.Error)
+}
+
+func sanitizedOAuthGrantType(grantType string) string {
+	switch grantType {
+	case "":
+		return "missing"
+	case "authorization_code", "refresh_token":
+		return grantType
+	default:
+		return "other"
+	}
+}
+
+func oauthErrorEnum(err error) string {
+	switch err {
+	case oautherrors.ErrInvalidRequest,
+		oautherrors.ErrCodeChallengeRquired,
+		oautherrors.ErrUnsupportedCodeChallengeMethod,
+		oautherrors.ErrInvalidCodeChallengeLen:
+		return "invalid_request"
+	case oautherrors.ErrUnauthorizedClient:
+		return "unauthorized_client"
+	case oautherrors.ErrAccessDenied:
+		return "access_denied"
+	case oautherrors.ErrUnsupportedResponseType:
+		return "unsupported_response_type"
+	case oautherrors.ErrInvalidScope:
+		return "invalid_scope"
+	case oautherrors.ErrServerError:
+		return "server_error"
+	case oautherrors.ErrTemporarilyUnavailable:
+		return "temporarily_unavailable"
+	case oautherrors.ErrInvalidClient:
+		return "invalid_client"
+	case oautherrors.ErrInvalidGrant:
+		return "invalid_grant"
+	case oautherrors.ErrUnsupportedGrantType:
+		return "unsupported_grant_type"
+	case oautherrors.ErrInvalidAuthorizeCode:
+		return "invalid_authorize_code"
+	case oautherrors.ErrInvalidRefreshToken:
+		return "invalid_refresh_token"
+	case oautherrors.ErrExpiredRefreshToken:
+		return "expired_refresh_token"
+	default:
+		return "unknown_oauth_error"
+	}
 }
 func oauthSigningKey() string { return os.Getenv("AGENTDOCK_OAUTH_TOKEN_SECRET") }
 func validOAuthRedirectURI(raw string) bool {
