@@ -148,10 +148,10 @@ func TestTaskManageBatchCheckpointAndModeValidation(t *testing.T) {
 	}
 }
 
-func TestTaskManageSingleTemplateResolvesActiveVersion(t *testing.T) {
+func TestTaskManageSingleTemplateWithoutVersion(t *testing.T) {
 	rt, _ := newTaskTestService(t)
 	createTestWorkflowTemplate(t, rt, taskstate.Template{
-		ID: "compact.template", Version: "1.0.0", Title: "Compact template",
+		ID: "compact.template", Title: "Compact template",
 		CompletionConditions: []string{"done"},
 		Steps:                []taskstate.TemplateStep{{ID: "inspect", Title: "Inspect", Phase: taskstate.PhaseCheck}},
 	})
@@ -170,16 +170,16 @@ func TestTaskManageSingleTemplateResolvesActiveVersion(t *testing.T) {
 		t.Fatal(err)
 	}
 	task := loaded["task"].(taskstate.Task)
-	if len(task.SourceTemplates) != 1 || task.SourceTemplates[0].Version != "1.0.0" {
-		t.Fatalf("active template source was not recorded: %#v", task)
+	if len(task.SourceTemplates) != 1 || task.SourceTemplates[0].ID != "compact.template" || task.SourceTemplates[0].Version != "" {
+		t.Fatalf("template source was not recorded: %#v", task)
 	}
 }
 
 func TestWorkflowTemplateGetManyRequiresModelComposition(t *testing.T) {
 	rt, _ := newTaskTestService(t)
 	for _, template := range []taskstate.Template{
-		{ID: "development", Version: "1.0.0", Title: "Development", CompletionConditions: []string{"tests pass"}, Steps: []taskstate.TemplateStep{{ID: "code", Title: "Write code", Phase: taskstate.PhaseExecute}}},
-		{ID: "deployment", Version: "2.0.0", Title: "Deployment", CompletionConditions: []string{"production healthy"}, Steps: []taskstate.TemplateStep{{ID: "deploy", Title: "Deploy", Phase: taskstate.PhaseVerify}}},
+		{ID: "development", Title: "Development", CompletionConditions: []string{"tests pass"}, Steps: []taskstate.TemplateStep{{ID: "code", Title: "Write code", Phase: taskstate.PhaseExecute}}},
+		{ID: "deployment", Title: "Deployment", CompletionConditions: []string{"production healthy"}, Steps: []taskstate.TemplateStep{{ID: "deploy", Title: "Deploy", Phase: taskstate.PhaseVerify}}},
 	} {
 		createTestWorkflowTemplate(t, rt, template)
 	}
@@ -201,8 +201,8 @@ func TestWorkflowTemplateGetManyRequiresModelComposition(t *testing.T) {
 func TestTaskManageComposedTemplatesRequireExplicitResult(t *testing.T) {
 	rt, _ := newTaskTestService(t)
 	for _, template := range []taskstate.Template{
-		{ID: "development", Version: "1.0.0", Title: "Development", CompletionConditions: []string{"tests pass"}, Steps: []taskstate.TemplateStep{{ID: "code", Title: "Write code", Phase: taskstate.PhaseExecute}}},
-		{ID: "deployment", Version: "2.0.0", Title: "Deployment", CompletionConditions: []string{"production healthy"}, Steps: []taskstate.TemplateStep{{ID: "deploy", Title: "Deploy", Phase: taskstate.PhaseVerify}}},
+		{ID: "development", Title: "Development", CompletionConditions: []string{"tests pass"}, Steps: []taskstate.TemplateStep{{ID: "code", Title: "Write code", Phase: taskstate.PhaseExecute}}},
+		{ID: "deployment", Title: "Deployment", CompletionConditions: []string{"production healthy"}, Steps: []taskstate.TemplateStep{{ID: "deploy", Title: "Deploy", Phase: taskstate.PhaseVerify}}},
 	} {
 		createTestWorkflowTemplate(t, rt, template)
 	}
@@ -289,13 +289,13 @@ func createTestWorkflowTemplate(t *testing.T, rt *Service, template taskstate.Te
 func TestWorkflowTemplateListAndMutationRemainCompact(t *testing.T) {
 	rt, _ := newTaskTestService(t)
 	template := taskstate.Template{
-		ID: "large.template", Version: "1.0.0", Title: "Large template", Description: strings.Repeat("description ", 80),
+		ID: "large.template", Title: "Large template", Description: strings.Repeat("description ", 80),
 		Match:                taskstate.MatchRule{Keywords: []string{"deploy", "agentdock"}, Devices: []string{"DockMini"}, Type: "deployment"},
 		CompletionConditions: []string{"done"},
 		Steps:                []taskstate.TemplateStep{{ID: "inspect", Title: "Inspect", Phase: taskstate.PhaseCheck}},
 	}
 	createTestWorkflowTemplate(t, rt, template)
-	result, err := rt.workflowManageTest(context.Background(), map[string]any{"action": "list", "template_status": "active"})
+	result, err := rt.workflowManageTest(context.Background(), map[string]any{"action": "list"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -306,40 +306,85 @@ func TestWorkflowTemplateListAndMutationRemainCompact(t *testing.T) {
 	if _, exists := items[0]["steps"]; exists {
 		t.Fatalf("list returned full template: %#v", items[0])
 	}
-	loaded, err := rt.workflowManageTest(context.Background(), map[string]any{"action": "get", "template_id": template.ID, "template_version": template.Version})
+	for _, forbidden := range []string{"version", "status", "retired_at"} {
+		if _, exists := items[0][forbidden]; exists {
+			t.Fatalf("list summary leaked deprecated field %q: %#v", forbidden, items[0])
+		}
+	}
+	loaded, err := rt.workflowManageTest(context.Background(), map[string]any{"action": "get", "template_id": template.ID})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(loaded["template"].(taskstate.Template).Steps) != 1 {
-		t.Fatalf("exact get should return full template: %#v", loaded)
+		t.Fatalf("get should return full template: %#v", loaded)
 	}
 }
 
-func TestWorkflowTemplateGetWithoutVersionResolvesActiveVersion(t *testing.T) {
+func TestWorkflowTemplatePublishOverwriteAndDelete(t *testing.T) {
 	rt, _ := newTaskTestService(t)
-	template := taskstate.Template{
-		ID: "active.template", Version: "1.2.3", Title: "Active template",
-		Match:                taskstate.MatchRule{Keywords: []string{"active"}},
+	initial := taskstate.Template{
+		ID: "flat.template", Title: "Initial title",
+		Match:                taskstate.MatchRule{Keywords: []string{"deploy"}},
 		CompletionConditions: []string{"done"},
 		Steps:                []taskstate.TemplateStep{{ID: "inspect", Title: "Inspect", Phase: taskstate.PhaseCheck}},
 	}
-	createTestWorkflowTemplate(t, rt, template)
+	published, err := rt.workflowManageTest(context.Background(), map[string]any{
+		"action": "publish", "template": initial,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, hasFull := published["template"]; hasFull {
+		t.Fatalf("publish should return compact result without full template: %#v", published)
+	}
+	if summary := published["template_summary"].(map[string]any); summary["title"] != "Initial title" {
+		t.Fatalf("unexpected publish summary: %#v", summary)
+	}
+
+	updated := initial
+	updated.Title = "Updated title"
+	updated.Steps = append(updated.Steps, taskstate.TemplateStep{ID: "verify", Title: "Verify", Phase: taskstate.PhaseVerify})
+	overwritten, err := rt.workflowManageTest(context.Background(), map[string]any{
+		"action": "publish", "template": updated,
+	})
+	if err != nil {
+		t.Fatalf("publish overwrite failed: %v", err)
+	}
+	if summary := overwritten["template_summary"].(map[string]any); summary["title"] != "Updated title" {
+		t.Fatalf("unexpected overwritten summary: %#v", summary)
+	}
 
 	loaded, err := rt.workflowManageTest(context.Background(), map[string]any{
-		"action": "get", "template_id": template.ID,
+		"action": "get", "template_id": initial.ID,
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	got := loaded["template"].(taskstate.Template)
-	if got.ID != template.ID || got.Version != template.Version || got.Status != taskstate.TemplateActive {
-		t.Fatalf("get without version returned %#v", got)
+	if got.ID != initial.ID || got.Title != "Updated title" || len(got.Steps) != 2 {
+		t.Fatalf("get after overwrite returned %#v", got)
+	}
+
+	deleted, err := rt.workflowManageTest(context.Background(), map[string]any{
+		"action": "delete", "template_id": initial.ID,
+	})
+	if err != nil {
+		t.Fatalf("delete failed: %v", err)
+	}
+	if deleted["action"] != "delete" || deleted["template_id"] != initial.ID || deleted["deleted"] != true {
+		t.Fatalf("unexpected delete result: %#v", deleted)
+	}
+
+	if _, err := rt.workflowManageTest(context.Background(), map[string]any{
+		"action": "get", "template_id": initial.ID,
+	}); err == nil {
+		t.Fatal("expected deleted template to be absent")
 	}
 }
 
 func TestWorkflowTemplateLegacyActionsAreRejected(t *testing.T) {
 	rt, _ := newTaskTestService(t)
-	for _, action := range []string{"save", "validate"} {
+	for _, action := range []string{"save", "validate", "retire"} {
 		_, err := rt.workflowManageTest(context.Background(), map[string]any{"action": action})
 		var toolErr *ToolError
 		if !errors.As(err, &toolErr) || toolErr.Code != "INVALID_ACTION" {
@@ -348,16 +393,16 @@ func TestWorkflowTemplateLegacyActionsAreRejected(t *testing.T) {
 	}
 }
 
-func TestWorkflowTemplateRetireRequiresExactVersion(t *testing.T) {
+func TestWorkflowTemplateDeleteRequiresTemplateID(t *testing.T) {
 	rt, _ := newTaskTestService(t)
 	_, err := rt.workflowManageTest(context.Background(), map[string]any{
-		"action": "retire", "template_id": "active.template",
+		"action": "delete",
 	})
 	var toolErr *ToolError
 	if !errors.As(err, &toolErr) || toolErr.Code != "VALIDATION_ERROR" {
-		t.Fatalf("retire without version error = %v", err)
+		t.Fatalf("delete without template_id error = %v", err)
 	}
-	if toolErr.Message != "template_id and template_version are required" {
+	if toolErr.Message != "template_id is required" {
 		t.Fatalf("unexpected validation message: %q", toolErr.Message)
 	}
 }

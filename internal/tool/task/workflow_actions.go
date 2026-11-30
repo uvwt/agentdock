@@ -3,7 +3,6 @@ package task
 import (
 	"context"
 	"fmt"
-	"net/url"
 	"strings"
 
 	"github.com/uvwt/agentdock/internal/taskstate"
@@ -13,37 +12,36 @@ func (s *Service) WorkflowManage(ctx context.Context, request WorkflowRequest) (
 	input := normalizeWorkflowRequest(request)
 	switch input.Action {
 	case "publish":
-		request := workflowTemplatePublishRequest{Template: input.Template}
-		return compactNexusTemplateMutationResult(s.nexusWorkflowJSON(ctx, "POST", "/v1/workflow-templates/publish", request))
-	case "retire":
-		if input.TemplateID == "" || input.TemplateVersion == "" {
-			return nil, toolErrorDetails("VALIDATION_ERROR", "template_id and template_version are required", "validation", map[string]any{
+		payload := workflowTemplatePublishRequest{Template: input.Template}
+		result, err := s.nexusWorkflowJSON(ctx, "POST", "/v1/workflow-templates/publish", payload)
+		return compactNexusTemplateMutationResult(input.Action, result, err)
+	case "delete":
+		if input.TemplateID == "" {
+			return nil, toolErrorDetails("VALIDATION_ERROR", "template_id is required", "validation", map[string]any{
 				"action": input.Action,
 			})
 		}
-		return compactNexusTemplateMutationResult(s.nexusWorkflowJSON(ctx, "POST", input.escapedTemplatePath("retire"), struct{}{}))
+		result, err := s.nexusWorkflowJSON(ctx, "DELETE", workflowTemplatePath(input.TemplateID), nil)
+		return compactNexusTemplateMutationResult(input.Action, result, err)
 	case "get":
 		if input.TemplateID == "" {
 			return nil, toolErrorDetails("VALIDATION_ERROR", "template_id is required", "validation", nil)
 		}
-		if input.TemplateVersion == "" {
-			version, err := s.nexusActiveWorkflowTemplateVersion(ctx, input.TemplateID)
-			if err != nil {
-				return nil, err
-			}
-			input.TemplateVersion = version
-		}
-		result, err := s.nexusWorkflowJSON(ctx, "GET", input.escapedTemplatePath(""), nil)
+		result, err := s.nexusWorkflowJSON(ctx, "GET", workflowTemplatePath(input.TemplateID), nil)
 		if err != nil {
 			return nil, err
+		}
+		if _, exists := result["action"]; !exists {
+			result["action"] = input.Action
 		}
 		var template taskstate.Template
 		if err := remarshal(result["template"], &template); err == nil {
 			result["template"] = template
 		}
+		sanitizeTemplateSummaryInResult(result)
 		return result, nil
 	case "get_many":
-		templates, err := s.nexusActiveWorkflowTemplates(ctx, input.TemplateIDs)
+		templates, err := s.nexusWorkflowTemplates(ctx, input.TemplateIDs)
 		if err != nil {
 			return nil, err
 		}
@@ -52,25 +50,32 @@ func (s *Service) WorkflowManage(ctx context.Context, request WorkflowRequest) (
 			"next_required_action": "Combine these templates for the current user goal: prune irrelevant steps, deduplicate, order the remaining steps, and merge completion conditions. Then call task_manage create with source_template_ids, composed steps, and completion_conditions.",
 		}, nil
 	case "list":
-		path := "/v1/workflow-templates"
-		if input.TemplateStatus != "" {
-			path += "?status=" + url.QueryEscape(input.TemplateStatus)
-		}
-		result, err := s.nexusWorkflowJSON(ctx, "GET", path, nil)
+		result, err := s.nexusWorkflowJSON(ctx, "GET", "/v1/workflow-templates", nil)
 		if err != nil {
 			return nil, err
 		}
-		if items, ok := result["items"]; ok {
+		if _, exists := result["action"]; !exists {
+			result["action"] = input.Action
+		}
+		rawItems := result["items"]
+		if rawItems == nil {
+			rawItems = result["templates"]
+		}
+		if rawItems != nil {
 			var summaries []map[string]any
-			if err := remarshal(items, &summaries); err == nil {
+			if err := remarshal(rawItems, &summaries); err == nil {
 				for i := range summaries {
+					sanitizeTemplateSummaryMap(summaries[i])
 					for key, value := range summaries[i] {
 						summaries[i][key] = normalizeJSONToolValue(value)
 					}
 				}
 				result["templates"] = summaries
+				if _, hasItems := result["items"]; hasItems {
+					result["items"] = summaries
+				}
 			} else {
-				result["templates"] = items
+				result["templates"] = rawItems
 			}
 		}
 		return result, nil
@@ -92,11 +97,15 @@ func (s *Service) WorkflowManage(ctx context.Context, request WorkflowRequest) (
 	}
 }
 
-func compactNexusTemplateMutationResult(result Result, err error) (Result, error) {
+func compactNexusTemplateMutationResult(action string, result Result, err error) (Result, error) {
 	if err != nil {
 		return nil, err
 	}
+	if _, exists := result["action"]; !exists {
+		result["action"] = action
+	}
 	delete(result, "template")
+	sanitizeTemplateSummaryInResult(result)
 	return result, nil
 }
 
@@ -105,14 +114,14 @@ func (s *Service) matchWorkflowTemplates(ctx context.Context, input workflowTemp
 	return s.nexusWorkflowJSON(ctx, "POST", "/v1/workflow-templates/match", request)
 }
 
-func (s *Service) nexusActiveWorkflowTemplates(ctx context.Context, ids []string) ([]taskstate.Template, error) {
+func (s *Service) nexusWorkflowTemplates(ctx context.Context, ids []string) ([]taskstate.Template, error) {
 	ids = normalizeTemplateIDs(ids)
 	if len(ids) < 2 || len(ids) > 3 {
 		return nil, taskToolError(fmt.Errorf("template_ids must contain 2 or 3 distinct ids"))
 	}
 	templates := make([]taskstate.Template, 0, len(ids))
 	for _, id := range ids {
-		template, err := s.nexusActiveWorkflowTemplate(ctx, id)
+		template, err := s.nexusWorkflowTemplate(ctx, id)
 		if err != nil {
 			return nil, err
 		}
@@ -121,53 +130,18 @@ func (s *Service) nexusActiveWorkflowTemplates(ctx context.Context, ids []string
 	return templates, nil
 }
 
-func (s *Service) nexusActiveWorkflowTemplate(ctx context.Context, id string) (taskstate.Template, error) {
-	version, err := s.nexusActiveWorkflowTemplateVersion(ctx, id)
-	if err != nil {
-		return taskstate.Template{}, err
-	}
-	return s.nexusWorkflowTemplate(ctx, strings.TrimSpace(id), version)
-}
-
-func (s *Service) nexusActiveWorkflowTemplateVersion(ctx context.Context, id string) (string, error) {
+func (s *Service) nexusWorkflowTemplate(ctx context.Context, id string) (taskstate.Template, error) {
 	id = strings.TrimSpace(id)
 	if id == "" {
-		return "", taskToolError(fmt.Errorf("template_id is required"))
+		return taskstate.Template{}, taskToolError(fmt.Errorf("template_id is required"))
 	}
-	result, err := s.nexusWorkflowJSON(ctx, "GET", "/v1/workflow-templates?status=active", nil)
-	if err != nil {
-		return "", err
-	}
-	raw := result["templates"]
-	if raw == nil {
-		raw = result["items"]
-	}
-	var summaries []struct {
-		ID      string `json:"id"`
-		Version string `json:"version"`
-	}
-	if err := remarshal(raw, &summaries); err != nil {
-		return "", taskToolError(fmt.Errorf("decode active workflow templates: %w", err))
-	}
-	for _, summary := range summaries {
-		if summary.ID == id {
-			return summary.Version, nil
-		}
-	}
-	return "", taskToolError(fmt.Errorf("active workflow template %s not found", id))
-}
-
-func (s *Service) nexusWorkflowTemplate(ctx context.Context, id, version string) (taskstate.Template, error) {
-	result, err := s.nexusWorkflowJSON(ctx, "GET", fmt.Sprintf("/v1/workflow-templates/%s/%s", url.PathEscape(id), url.PathEscape(version)), nil)
+	result, err := s.nexusWorkflowJSON(ctx, "GET", workflowTemplatePath(id), nil)
 	if err != nil {
 		return taskstate.Template{}, err
 	}
 	var template taskstate.Template
 	if err := remarshal(result["template"], &template); err != nil {
 		return taskstate.Template{}, taskToolError(fmt.Errorf("decode NexusDock workflow template: %w", err))
-	}
-	if template.Status != taskstate.TemplateActive {
-		return taskstate.Template{}, taskToolError(fmt.Errorf("workflow template %s is not active", id))
 	}
 	return template, nil
 }

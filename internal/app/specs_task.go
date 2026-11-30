@@ -18,7 +18,7 @@ func taskManageToolSpecs() []ToolSpec {
 }
 
 func workflowToolSpecs() []ToolSpec {
-	return []ToolSpec{{Name: "workflow_template_manage", Contract: canonicalToolContract, Title: "Manage workflow templates", Description: "List, get, get multiple, publish, retire, or match AgentDock workflow templates. publish validates and activates a complete immutable template version; get_many requires the model to compose the returned templates before task creation.", Availability: requiresNexus, Handler: typedToolHandler("workflow_template_manage", func(ctx context.Context, r *Runtime, request tooltask.WorkflowRequest) (Result, error) {
+	return []ToolSpec{{Name: tooltask.ToolWorkflowTemplateManage, Contract: taskToolContract, Title: "Manage workflow templates", Description: "List, get, get multiple, publish, delete, or match AgentDock workflow templates. publish creates or overwrites a complete template; delete removes a template by id; get_many requires the model to compose the returned templates before task creation.", Availability: requiresNexus, Handler: typedToolHandler(tooltask.ToolWorkflowTemplateManage, func(ctx context.Context, r *Runtime, request tooltask.WorkflowRequest) (Result, error) {
 		return r.taskTools.WorkflowManage(ctx, request)
 	})}}
 }

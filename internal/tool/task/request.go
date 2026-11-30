@@ -60,8 +60,6 @@ type WorkflowRequest struct {
 	Action             string              `json:"action"`
 	TemplateID         string              `json:"template_id,omitempty"`
 	TemplateIDs        []string            `json:"template_ids,omitempty"`
-	TemplateVersion    string              `json:"template_version,omitempty"`
-	TemplateStatus     string              `json:"template_status,omitempty"`
 	Goal               string              `json:"goal,omitempty"`
 	Device             string              `json:"device,omitempty"`
 	Type               string              `json:"type,omitempty"`

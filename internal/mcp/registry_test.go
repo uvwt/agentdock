@@ -255,10 +255,15 @@ func TestTaskManageSchemaExposesLifecycleActions(t *testing.T) {
 	}
 
 	templateProps := schemaProperties(t, "workflow_template_manage")
-	assertSameStrings(t, enumStrings(t, templateProps["action"]), []string{"publish", "retire", "list", "get", "get_many", "match", "vector_index"})
-	for _, name := range []string{"template", "template_id", "template_ids", "template_version", "template_status", "allow_long_template", "long_template_reason", "goal", "device", "type"} {
+	assertSameStrings(t, enumStrings(t, templateProps["action"]), []string{"publish", "delete", "list", "get", "get_many", "match", "vector_index"})
+	for _, name := range []string{"template", "template_id", "template_ids", "allow_long_template", "long_template_reason", "goal", "device", "type"} {
 		if _, ok := templateProps[name]; !ok {
 			t.Fatalf("workflow_template_manage input schema missing %q", name)
+		}
+	}
+	for _, removed := range []string{"template_version", "template_status"} {
+		if _, ok := templateProps[removed]; ok {
+			t.Fatalf("workflow_template_manage input schema still exposes removed field %q", removed)
 		}
 	}
 

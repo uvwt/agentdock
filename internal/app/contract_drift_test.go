@@ -78,7 +78,7 @@ func TestTypedToolRequestFieldsMatchPublishedSchemas(t *testing.T) {
 		{name: toolcommand.ToolSessionObserve, request: toolcommand.SessionObserveRequest{}, exact: true},
 		{name: toolcommand.ToolSessionAct, request: toolcommand.SessionActRequest{}, exact: true},
 		{name: tooltask.ToolTaskManage, request: tooltask.ManageRequest{}, exact: true},
-		{name: "workflow_template_manage", request: tooltask.WorkflowRequest{}},
+		{name: tooltask.ToolWorkflowTemplateManage, request: tooltask.WorkflowRequest{}, exact: true},
 		{name: toolacp.ToolSession, request: toolacp.SessionRequest{}, exact: true},
 		{name: toolacp.ToolPrompt, request: toolacp.PromptRequest{}, exact: true},
 		{name: toolacp.ToolInteraction, request: toolacp.InteractionRequest{}, exact: true},

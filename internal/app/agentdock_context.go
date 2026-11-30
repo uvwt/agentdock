@@ -319,7 +319,7 @@ func (r *Runtime) skillCapabilityIndex() ([]capabilitySkillItem, error) {
 }
 
 func (r *Runtime) templateCapabilityIndex(ctx context.Context) ([]capabilityTemplateItem, error) {
-	result, err := r.taskTools.WorkflowManage(ctx, tooltask.WorkflowRequest{Action: "list", TemplateStatus: "active"})
+	result, err := r.taskTools.WorkflowManage(ctx, tooltask.WorkflowRequest{Action: "list"})
 	if err != nil {
 		return []capabilityTemplateItem{}, err
 	}

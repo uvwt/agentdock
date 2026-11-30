@@ -113,7 +113,7 @@ func templateMatchRecommendation(candidates []taskstate.TemplateCandidate) map[s
 		bestScore = candidates[0].Score
 	}
 	recommended := "plain_task"
-	reason := "no active template is specific enough; create a plain recoverable task"
+	reason := "no workflow template is specific enough; create a plain recoverable task"
 	if bestScore >= 85 {
 		recommended = "use_template"
 		reason = "top candidate score is strong enough to select by default"
@@ -132,12 +132,11 @@ func templateMatchRecommendation(candidates []taskstate.TemplateCandidate) map[s
 		},
 	}
 }
+
 func compactTemplateSummary(template taskstate.Template) map[string]any {
 	return map[string]any{
 		"id":                   template.ID,
-		"version":              template.Version,
 		"title":                truncateString(template.Title, 120),
-		"status":               template.Status,
 		"keyword_count":        len(template.Match.Keywords),
 		"device_count":         len(template.Match.Devices),
 		"type":                 template.Match.Type,
@@ -147,7 +146,28 @@ func compactTemplateSummary(template taskstate.Template) map[string]any {
 		"long_template_reason": truncateString(template.LongTemplateReason, 160),
 		"hash":                 template.Hash,
 		"published_at":         template.PublishedAt,
-		"retired_at":           template.RetiredAt,
+	}
+}
+
+// sanitizeTemplateSummaryMap 清理扁平化后已废弃的版本与退役状态字段，兼容过渡期旧版服务端响应。
+func sanitizeTemplateSummaryMap(summary map[string]any) {
+	if summary == nil {
+		return
+	}
+	delete(summary, "version")
+	delete(summary, "status")
+	delete(summary, "retired_at")
+}
+
+func sanitizeTemplateSummaryInResult(result Result) {
+	if result == nil {
+		return
+	}
+	delete(result, "retired_at")
+	delete(result, "template_version")
+	delete(result, "template_status")
+	if summary, ok := result["template_summary"].(map[string]any); ok {
+		sanitizeTemplateSummaryMap(summary)
 	}
 }
 
