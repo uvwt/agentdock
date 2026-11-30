@@ -70,6 +70,16 @@ func Dispatch(ctx context.Context, runtime Runtime, request Request) (map[string
 			}
 		}
 		return map[string]any(diagnostics.RuntimeDiagnostics()), nil
+	case path == HealthPath:
+		healthRuntime, ok := runtime.(HealthRuntime)
+		if !ok {
+			return nil, &app.ToolError{
+				Code: "HEALTH_UNSUPPORTED", Message: "runtime does not support health snapshot", Category: "not_found",
+			}
+		}
+		force := strings.EqualFold(request.queryValue("force"), "true")
+		result, err := healthRuntime.RuntimeHealth(ctx, force)
+		return map[string]any(result), err
 	case path == "/internal/runtime/capabilities":
 		refresh := strings.EqualFold(request.queryValue("refresh"), "true") || method == http.MethodPost
 		result, err := runtime.RuntimeCapabilities(ctx, refresh)

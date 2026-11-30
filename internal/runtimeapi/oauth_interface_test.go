@@ -12,4 +12,7 @@ func TestAppRuntimeImplementsMCPOAuthRuntime(t *testing.T) {
 	if _, ok := runtime.(runtimeapi.MCPOAuthRuntime); !ok {
 		t.Fatal("*app.Runtime must implement runtimeapi.MCPOAuthRuntime")
 	}
+	if _, ok := runtime.(runtimeapi.HealthRuntime); !ok {
+		t.Fatal("*app.Runtime must implement runtimeapi.HealthRuntime")
+	}
 }
