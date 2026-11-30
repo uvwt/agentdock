@@ -14,10 +14,10 @@ import (
 )
 
 var (
-	kernel32DLL                = windows.NewLazySystemDLL("kernel32.dll")
-	procGetSystemTimes         = kernel32DLL.NewProc("GetSystemTimes")
-	procGlobalMemoryStatusEx   = kernel32DLL.NewProc("GlobalMemoryStatusEx")
-	procGetTickCount64         = kernel32DLL.NewProc("GetTickCount64")
+	kernel32DLL              = windows.NewLazySystemDLL("kernel32.dll")
+	procGetSystemTimes       = kernel32DLL.NewProc("GetSystemTimes")
+	procGlobalMemoryStatusEx = kernel32DLL.NewProc("GlobalMemoryStatusEx")
+	procGetTickCount64       = kernel32DLL.NewProc("GetTickCount64")
 )
 
 type memoryStatusEx struct {
