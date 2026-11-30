@@ -23,6 +23,7 @@ func registerRuntimeAPI(mux *http.ServeMux, runtime runtimeapi.Runtime, cfg conf
 	mux.HandleFunc("/internal/runtime/analytics", h)
 	mux.HandleFunc("/internal/runtime/overview", h)
 	mux.HandleFunc("/internal/runtime/diagnostics", h)
+	mux.HandleFunc(runtimeapi.HealthPath, h)
 	mux.HandleFunc("/internal/runtime/capabilities", h)
 	mux.HandleFunc("/internal/runtime/skills", h)
 	mux.HandleFunc("/internal/runtime/skills/", h)
@@ -110,6 +111,8 @@ func writeRuntimeAPIHandlerError(w http.ResponseWriter, err error) {
 			status = http.StatusBadRequest
 		case "not_found":
 			status = http.StatusNotFound
+		case "timeout":
+			status = http.StatusGatewayTimeout
 		}
 		writeRuntimeAPIError(w, status, toolErr.Code, toolErr.Message)
 		return

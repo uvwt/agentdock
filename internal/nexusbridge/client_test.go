@@ -455,3 +455,131 @@ func TestConnectAuthenticationFailureDoesNotAllowFallback(t *testing.T) {
 		t.Fatalf("authentication failure outcome = %#v", outcome)
 	}
 }
+
+func TestBridgeWebSocketOnDemandHealthSnapshot(t *testing.T) {
+	home := t.TempDir()
+	cfg := config.Config{
+		AgentDockHome:       home,
+		AgentDockDefaultDir: filepath.Join(home, "workspace"),
+	}
+	rt, err := app.NewRuntime(cfg)
+	if err != nil {
+		t.Fatalf("NewRuntime failed: %v", err)
+	}
+	defer rt.Close()
+
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	results := make(chan protocol.Message, 3)
+	serverErr := make(chan error, 1)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != protocol.ConnectPath {
+			http.NotFound(w, r)
+			return
+		}
+		socket, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			serverErr <- err
+			return
+		}
+		defer socket.Close()
+
+		var hello protocol.Message
+		if err := socket.ReadJSON(&hello); err != nil {
+			serverErr <- err
+			return
+		}
+		if err := socket.WriteJSON(protocol.Message{
+			Type:            protocol.MessageNodeReady,
+			ProtocolVersion: protocol.ConnectionProtocolVersion,
+			HeartbeatMS:     60_000,
+		}); err != nil {
+			serverErr <- err
+			return
+		}
+
+		requests := []struct {
+			id   string
+			args string
+		}{
+			{id: "health-cold", args: `{"method":"GET","path":"/internal/runtime/health"}`},
+			{id: "health-cached", args: `{"method":"GET","path":"/internal/runtime/health"}`},
+			{id: "health-force", args: `{"method":"GET","path":"/internal/runtime/health","query":{"force":["true"]}}`},
+		}
+		for _, req := range requests {
+			if err := socket.WriteJSON(protocol.Message{
+				Type:      protocol.MessageToolInvoke,
+				RequestID: req.id,
+				Operation: protocol.OperationRuntimeRequest,
+				Arguments: json.RawMessage(req.args),
+			}); err != nil {
+				serverErr <- err
+				return
+			}
+			var reply protocol.Message
+			if err := socket.ReadJSON(&reply); err != nil {
+				serverErr <- err
+				return
+			}
+			results <- reply
+		}
+		for {
+			if _, _, err := socket.ReadMessage(); err != nil {
+				return
+			}
+		}
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	client := NewClient(
+		Identity{Endpoint: server.URL, NodeID: "node-health", DeviceID: "device-health", DeviceToken: "token"},
+		mcp.NewServer(rt, cfg),
+		rt,
+		publicartifacts.Store{},
+		&ConnectionState{},
+	)
+	done := make(chan struct{})
+	go func() {
+		client.Run(ctx)
+		close(done)
+	}()
+	defer func() {
+		cancel()
+		<-done
+	}()
+
+	wantCached := []struct {
+		id     string
+		cached bool
+	}{
+		{id: "health-cold", cached: false},
+		{id: "health-cached", cached: true},
+		{id: "health-force", cached: false},
+	}
+	for _, want := range wantCached {
+		select {
+		case err := <-serverErr:
+			t.Fatalf("bridge test server error: %v", err)
+		case msg := <-results:
+			if msg.Type != protocol.MessageToolResult || msg.RequestID != want.id {
+				t.Fatalf("reply = %+v, want tool.result for %s", msg, want.id)
+			}
+			var payload map[string]any
+			if err := json.Unmarshal(msg.Result, &payload); err != nil {
+				t.Fatalf("decode %s result: %v", want.id, err)
+			}
+			if payload["ok"] != true {
+				t.Fatalf("%s ok = %#v, want true", want.id, payload["ok"])
+			}
+			if payload["cached"] != want.cached {
+				t.Fatalf("%s cached = %#v, want %v", want.id, payload["cached"], want.cached)
+			}
+			if _, ok := payload["collected_at"].(string); !ok {
+				t.Fatalf("%s missing collected_at: %#v", want.id, payload)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("timed out waiting for %s", want.id)
+		}
+	}
+}
