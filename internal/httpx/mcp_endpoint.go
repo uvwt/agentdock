@@ -18,18 +18,16 @@ import (
 )
 
 func agentDockContextHandler(server *mcp.Server, cfg config.Config, oauthStore *auth.OAuthStore) http.HandlerFunc {
-	authorizer := auth.Bearer{Token: cfg.AuthToken}
-	authRequired := cfg.AuthRequired()
+	guard := newRuntimeAccessGuard(cfg, oauthStore)
 	return func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet && r.Method != http.MethodPost {
-			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			w.Header().Set("Allow", "GET, POST")
+			writeRuntimeAPIError(w, http.StatusMethodNotAllowed, "METHOD_NOT_ALLOWED", "method not allowed")
 			return
 		}
-		staticOK := cfg.AuthToken != "" && authorizer.Authorized(r)
-		oauthOK := authorizedOAuth(r, cfg, oauthStore)
-		if authRequired && !staticOK && !oauthOK {
-			setBearerChallenge(w, cfg, r, strings.TrimSpace(r.Header.Get("Authorization")) != "")
-			http.Error(w, "unauthorized", http.StatusUnauthorized)
+		// /context 返回完整设备能力与配置索引，必须与 /internal/runtime/* 共享同一套访问边界，
+		// 阻断未授权远程探测、代理转发、跨站请求以及本地 DNS rebinding。
+		if !guard.authorize(w, r, "context endpoint") {
 			return
 		}
 		ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
