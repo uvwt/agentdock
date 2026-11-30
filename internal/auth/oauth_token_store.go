@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"strings"
 	"time"
@@ -76,13 +77,19 @@ func (s *OAuthStore) storeGrantTokens(info gooauth2.TokenInfo) error {
 	access := strings.TrimSpace(info.GetAccess())
 	refresh := strings.TrimSpace(info.GetRefresh())
 	if clientID == "" || grantID == "" || resource == "" || access == "" {
+		slog.Warn("OAuth grant token store rejected", "reason", "metadata_incomplete", "has_refresh", refresh != "")
 		return errors.New("OAuth access token metadata is incomplete")
 	}
 
 	var generation uint64
 	if refresh != "" {
 		claims, ok := s.verifyRefreshToken(refresh)
-		if !ok || claims.GrantID != grantID {
+		if !ok {
+			slog.Warn("OAuth grant token store rejected", "reason", "token_verify_failed")
+			return oautherrors.ErrInvalidRefreshToken
+		}
+		if claims.GrantID != grantID {
+			slog.Warn("OAuth grant token store rejected", "reason", "grant_mismatch", "token_generation", claims.Generation)
 			return oautherrors.ErrInvalidRefreshToken
 		}
 		generation = claims.Generation
@@ -95,6 +102,7 @@ func (s *OAuthStore) storeGrantTokens(info gooauth2.TokenInfo) error {
 		var ok bool
 		accessExpiresAt, ok = unixAfterSeconds(accessIssuedAt, s.accessTTLSeconds)
 		if !ok {
+			slog.Warn("OAuth grant token store rejected", "reason", "lifetime_overflow", "token_generation", generation)
 			return errors.New("OAuth access token lifetime overflows Unix time")
 		}
 	}
@@ -104,27 +112,61 @@ func (s *OAuthStore) storeGrantTokens(info gooauth2.TokenInfo) error {
 		refreshIssuedAt = info.GetRefreshCreateAt()
 		grantExpiresAt = refreshIssuedAt.Add(info.GetRefreshExpiresIn()).Unix()
 	}
-	if (!accessNeverExpires && accessExpiresAt <= time.Now().Unix()) || (grantExpiresAt != 0 && grantExpiresAt <= time.Now().Unix()) {
+	now := time.Now().Unix()
+	if (!accessNeverExpires && accessExpiresAt <= now) || (grantExpiresAt != 0 && grantExpiresAt <= now) {
+		slog.Warn("OAuth grant token store rejected", "reason", "lifetime_expired", "token_generation", generation)
 		return errors.New("OAuth token lifetime is already expired")
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.pruneExpiredGrantsLocked(time.Now().Unix())
+	now = time.Now().Unix()
+	s.pruneExpiredGrantsLocked(now)
 	previous, exists := s.grants[grantID]
 	if exists {
-		if previous.Revoked || previous.ClientID != clientID || !EquivalentResourceURI(previous.Resource, resource) {
+		// 失败分支只记录固定枚举原因和脱敏代际/耗时指标，绝不输出令牌或客户端标识。
+		if previous.Revoked {
+			logOAuthGrantWarn("OAuth grant token store rejected", "grant_revoked", previous, generation, now)
+			return oautherrors.ErrInvalidGrant
+		}
+		if previous.ClientID != clientID {
+			logOAuthGrantWarn("OAuth grant token store rejected", "client_mismatch", previous, generation, now)
+			return oautherrors.ErrInvalidGrant
+		}
+		if !EquivalentResourceURI(previous.Resource, resource) {
+			logOAuthGrantWarn("OAuth grant token store rejected", "resource_mismatch", previous, generation, now)
 			return oautherrors.ErrInvalidGrant
 		}
 		if refresh != "" && generation != previous.CurrentGeneration+1 {
+			logOAuthGrantWarn("OAuth grant token store rejected", "generation_mismatch", previous, generation, now)
 			return oautherrors.ErrInvalidRefreshToken
 		}
 	} else {
 		if len(s.grants) >= maxOAuthGrants {
+			slog.Warn("OAuth grant token store rejected", "reason", "grant_limit_reached", "token_generation", generation)
 			return fmt.Errorf("OAuth grant limit %d reached", maxOAuthGrants)
 		}
 		if refresh != "" && generation != 1 {
+			slog.Warn("OAuth grant token store rejected",
+				"reason", "generation_mismatch",
+				"token_generation", generation,
+				"current_generation", uint64(0),
+			)
 			return oautherrors.ErrInvalidRefreshToken
+		}
+	}
+
+	createdAt := accessIssuedAt.Unix()
+	if createdAt <= 0 {
+		createdAt = now
+	}
+	if exists {
+		createdAt = grantOriginUnix(previous)
+		if createdAt <= 0 {
+			createdAt = accessIssuedAt.Unix()
+		}
+		if createdAt <= 0 {
+			createdAt = now
 		}
 	}
 
@@ -135,6 +177,7 @@ func (s *OAuthStore) storeGrantTokens(info gooauth2.TokenInfo) error {
 		AccessIssuedAt:     accessIssuedAt.Unix(),
 		AccessExpiresAt:    accessExpiresAt,
 		AccessNeverExpires: accessNeverExpires,
+		CreatedAt:          createdAt,
 		CurrentGeneration:  generation,
 		ExpiresAt:          grantExpiresAt,
 	}
@@ -157,6 +200,18 @@ func (s *OAuthStore) storeGrantTokens(info gooauth2.TokenInfo) error {
 		}
 		return err
 	}
+	secondsSincePrevRefresh := int64(-1)
+	if exists {
+		secondsSincePrevRefresh = grantSecondsSinceRefresh(previous, now)
+	}
+	slog.Info("OAuth grant tokens stored",
+		"is_refresh", exists,
+		"has_refresh", refresh != "",
+		"current_generation", grant.CurrentGeneration,
+		"access_ttl_seconds", s.accessTTLSeconds,
+		"seconds_since_refresh", secondsSincePrevRefresh,
+		"grant_age_seconds", grantAgeSeconds(grant, now),
+	)
 	return nil
 }
 
@@ -224,28 +279,39 @@ func (s *OAuthStore) GetByAccess(ctx context.Context, raw string) (gooauth2.Toke
 	if grantID == "" {
 		request := oauthRequestFromContext(ctx)
 		if request.issuer == "" || request.resource == "" {
+			slog.Warn("OAuth access token rejected", "reason", "access_not_found")
 			return nil, nil
 		}
 		legacyGrantID, ok := validateLegacyAccessToken(raw, request.issuer, request.resource, s.signingKey)
 		if !ok {
+			slog.Warn("OAuth access token rejected", "reason", "access_not_found")
 			return nil, nil
 		}
 		grantID = legacyGrantID
 	}
 	grant, ok := s.grants[grantID]
-	if !ok || grant.Revoked {
+	if !ok {
+		slog.Warn("OAuth access token rejected", "reason", "grant_missing")
+		return nil, nil
+	}
+	if grant.Revoked {
+		logOAuthGrantWarn("OAuth access token rejected", "grant_revoked", grant, 0, now)
 		return nil, nil
 	}
 	if expected := oauthResourceFromContext(ctx); expected != "" && !EquivalentResourceURI(grant.Resource, expected) {
+		logOAuthGrantWarn("OAuth access token rejected", "resource_mismatch", grant, 0, now)
 		return nil, nil
 	}
 	if clientID := oauthClientFromContext(ctx); clientID != "" && grant.ClientID != clientID {
+		logOAuthGrantWarn("OAuth access token rejected", "client_mismatch", grant, 0, now)
 		return nil, nil
 	}
 	if grant.AccessTokenHash != "" && grant.AccessTokenHash != hash {
+		logOAuthGrantWarn("OAuth access token rejected", "access_hash_mismatch", grant, 0, now)
 		return nil, nil
 	}
 	if !grant.AccessNeverExpires && (grant.AccessExpiresAt == 0 || grant.AccessExpiresAt <= now) {
+		logOAuthGrantWarn("OAuth access token rejected", "access_expired", grant, 0, now)
 		return nil, nil
 	}
 	return tokenInfoForGrant(grantID, grant, raw, "", s.accessTTLSeconds, s.refreshTTL), nil
@@ -254,21 +320,41 @@ func (s *OAuthStore) GetByAccess(ctx context.Context, raw string) (gooauth2.Toke
 func (s *OAuthStore) GetByRefresh(ctx context.Context, raw string) (gooauth2.TokenInfo, error) {
 	claims, ok := s.verifyRefreshToken(raw)
 	if !ok {
+		slog.Warn("OAuth refresh token rejected", "reason", "token_verify_failed")
 		return nil, nil
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	now := time.Now().Unix()
+	beforePrune, existedBeforePrune := s.grants[claims.GrantID]
 	s.pruneExpiredGrantsLocked(now)
 	grant, ok := s.grants[claims.GrantID]
-	if !ok || grant.Revoked || grant.ExpiresAt <= now {
+	if !ok {
+		// 清理前先记录快照，便于区分“授权不存在”与“刚因过期/吊销被清理”。
+		if existedBeforePrune && beforePrune.Revoked {
+			logOAuthGrantWarn("OAuth refresh token rejected", "grant_revoked", beforePrune, claims.Generation, now)
+		} else if existedBeforePrune && beforePrune.ExpiresAt <= now {
+			logOAuthGrantWarn("OAuth refresh token rejected", "grant_expired", beforePrune, claims.Generation, now)
+		} else {
+			slog.Warn("OAuth refresh token rejected", "reason", "grant_missing", "token_generation", claims.Generation)
+		}
+		return nil, nil
+	}
+	if grant.Revoked {
+		logOAuthGrantWarn("OAuth refresh token rejected", "grant_revoked", grant, claims.Generation, now)
+		return nil, nil
+	}
+	if grant.ExpiresAt <= now {
+		logOAuthGrantWarn("OAuth refresh token rejected", "grant_expired", grant, claims.Generation, now)
 		return nil, nil
 	}
 	if expected := oauthResourceFromContext(ctx); expected != "" && !EquivalentResourceURI(grant.Resource, expected) {
+		logOAuthGrantWarn("OAuth refresh token rejected", "resource_mismatch", grant, claims.Generation, now)
 		return nil, nil
 	}
 	if clientID := oauthClientFromContext(ctx); clientID != "" && grant.ClientID != clientID {
+		logOAuthGrantWarn("OAuth refresh token rejected", "client_mismatch", grant, claims.Generation, now)
 		return nil, nil
 	}
 	if claims.Generation != grant.CurrentGeneration {
@@ -284,10 +370,48 @@ func (s *OAuthStore) GetByRefresh(ctx context.Context, raw string) (gooauth2.Tok
 				}
 				return nil, err
 			}
+			logOAuthGrantWarn("OAuth refresh token rejected", "refresh_replay_revoked", grant, claims.Generation, now)
+			return nil, nil
 		}
+		logOAuthGrantWarn("OAuth refresh token rejected", "generation_mismatch", grant, claims.Generation, now)
 		return nil, nil
 	}
 	return tokenInfoForGrant(claims.GrantID, grant, "", raw, s.accessTTLSeconds, s.refreshTTL), nil
+}
+
+func logOAuthGrantWarn(message, reason string, grant OAuthGrant, tokenGeneration uint64, now int64) {
+	slog.Warn(message,
+		"reason", reason,
+		"token_generation", tokenGeneration,
+		"current_generation", grant.CurrentGeneration,
+		"seconds_since_refresh", grantSecondsSinceRefresh(grant, now),
+		"grant_age_seconds", grantAgeSeconds(grant, now),
+	)
+}
+
+func grantSecondsSinceRefresh(grant OAuthGrant, now int64) int64 {
+	if grant.RefreshIssuedAt <= 0 {
+		return -1
+	}
+	return now - grant.RefreshIssuedAt
+}
+
+func grantOriginUnix(grant OAuthGrant) int64 {
+	if grant.CreatedAt > 0 {
+		return grant.CreatedAt
+	}
+	if grant.RefreshIssuedAt > 0 {
+		return grant.RefreshIssuedAt
+	}
+	return grant.AccessIssuedAt
+}
+
+func grantAgeSeconds(grant OAuthGrant, now int64) int64 {
+	origin := grantOriginUnix(grant)
+	if origin <= 0 {
+		return -1
+	}
+	return now - origin
 }
 
 func (s *OAuthStore) revokeByAccess(raw string) error {

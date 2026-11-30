@@ -61,6 +61,7 @@ type OAuthGrant struct {
 	AccessIssuedAt     int64  `json:"access_issued_at,omitempty"`
 	AccessExpiresAt    int64  `json:"access_expires_at,omitempty"`
 	AccessNeverExpires bool   `json:"access_never_expires,omitempty"`
+	CreatedAt          int64  `json:"created_at,omitempty"`
 	RefreshIssuedAt    int64  `json:"refresh_issued_at,omitempty"`
 	CurrentGeneration  uint64 `json:"current_generation"`
 	ExpiresAt          int64  `json:"expires_at"`
