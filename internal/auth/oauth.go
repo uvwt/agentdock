@@ -61,6 +61,7 @@ type OAuthCode struct {
 	RedirectURI string
 	Challenge   string
 	Resource    string
+	Scope       string
 	GrantID     string
 	Redeemed    bool
 	ExpiresAt   time.Time
@@ -69,6 +70,7 @@ type OAuthCode struct {
 type OAuthGrant struct {
 	ClientID           string `json:"client_id"`
 	Resource           string `json:"resource"`
+	Scope              string `json:"scope,omitempty"`
 	AccessTokenHash    string `json:"access_token_hash,omitempty"`
 	AccessIssuedAt     int64  `json:"access_issued_at,omitempty"`
 	AccessExpiresAt    int64  `json:"access_expires_at,omitempty"`

@@ -26,6 +26,7 @@ const (
 	neverOAuthClientExpiresInSeconds  = int64(999999 * 24 * 60 * 60)
 	oauthRefreshTokenTTL              = 90 * 24 * time.Hour
 	oauthFormBodyLimit                = 64 << 10
+	mcpOAuthScope                     = "mcp"
 )
 
 var errInvalidOAuthRedirectURI = errors.New("invalid OAuth redirect URI")
@@ -40,7 +41,7 @@ type clientRegistrationMetadata struct {
 
 var authorizationParameterNames = []string{
 	"response_type", "client_id", "redirect_uri", "code_challenge",
-	"code_challenge_method", "resource", "state",
+	"code_challenge_method", "resource", "scope", "state",
 }
 
 func registerOAuthRoutes(mux *http.ServeMux, cfg config.Config, store *auth.OAuthStore) {
@@ -268,12 +269,13 @@ func protectedResourceMetadata(cfg config.Config, r *http.Request) map[string]an
 		"resource":                 issuer + "/mcp",
 		"authorization_servers":    []string{issuer},
 		"bearer_methods_supported": []string{"header"},
+		"scopes_supported":         []string{mcpOAuthScope},
 	}
 }
 func setBearerChallenge(w http.ResponseWriter, cfg config.Config, r *http.Request, invalidToken bool) {
 	if cfg.OAuthEnabled {
 		metadataURL := issuerFor(cfg, r) + "/.well-known/oauth-protected-resource/mcp"
-		challenge := `Bearer resource_metadata="` + metadataURL + `"`
+		challenge := `Bearer realm="OAuth", resource_metadata="` + metadataURL + `", scope="` + mcpOAuthScope + `"`
 		if invalidToken {
 			challenge += `, error="invalid_token"`
 		}
@@ -297,6 +299,7 @@ func oauthMetadata(cfg config.Config, r *http.Request) map[string]any {
 		"grant_types_supported":                 []string{"authorization_code", "refresh_token"},
 		"code_challenge_methods_supported":      []string{"S256"},
 		"token_endpoint_auth_methods_supported": []string{"none"},
+		"scopes_supported":                      []string{mcpOAuthScope},
 		"resource_indicators_supported":         true,
 	}
 }
@@ -382,6 +385,11 @@ func handleAuthorize(w http.ResponseWriter, r *http.Request, cfg config.Config, 
 		redirectOAuthError(w, r, redirectURI, state, "invalid_request")
 		return
 	}
+	scope, scopeError := canonicalMCPScope(values["scope"])
+	if scopeError != "" {
+		redirectOAuthError(w, r, redirectURI, state, scopeError)
+		return
+	}
 	expectedResource := issuerFor(cfg, r) + "/mcp"
 	resourceValues := values["resource"]
 	if len(resourceValues) > 1 {
@@ -401,12 +409,20 @@ func handleAuthorize(w http.ResponseWriter, r *http.Request, cfg config.Config, 
 	// 同时把请求规范化，确保授权码内始终保存实际绑定的 protected resource。
 	resource = expectedResource
 	values.Set("resource", resource)
+	values.Set("scope", scope)
 	if r.Method == http.MethodGet {
 		r.URL.RawQuery = values.Encode()
 	} else {
 		r.PostForm.Set("resource", resource)
-		r.Form.Set("resource", resource)
+		r.PostForm.Set("scope", scope)
 	}
+	// go-oauth2 通过 Request.Form 读取 scope。GET 会合并 URL，POST 会合并 body，这里统一写回合并表单。
+	if err := r.ParseForm(); err != nil {
+		http.Error(w, "bad form", http.StatusBadRequest)
+		return
+	}
+	r.Form.Set("scope", scope)
+	r.Form.Set("resource", resource)
 	loginPassword := auth.ConfiguredLoginValue()
 	registration, _ := codes.ClientRegistration(clientID)
 	if loginPassword != "" && r.Method == http.MethodGet {
@@ -422,6 +438,20 @@ func handleAuthorize(w http.ResponseWriter, r *http.Request, cfg config.Config, 
 		slog.Warn("OAuth authorize request failed", "error", err)
 	}
 }
+func canonicalMCPScope(values []string) (string, string) {
+	// AgentDock 只提供 MCP 这一项 scope。缺省时直接绑定 mcp，避免客户端省略 scope 后授权码和令牌丢失该约束。
+	if len(values) == 0 {
+		return mcpOAuthScope, ""
+	}
+	if len(values) > 1 {
+		return "", "invalid_request"
+	}
+	if strings.Join(strings.Fields(values[0]), " ") != mcpOAuthScope {
+		return "", "invalid_scope"
+	}
+	return mcpOAuthScope, ""
+}
+
 func repeatedOAuthParameter(values url.Values, names []string) string {
 	for _, name := range names {
 		if len(values[name]) > 1 {
@@ -494,6 +524,24 @@ func handleToken(w http.ResponseWriter, r *http.Request, cfg config.Config, stor
 		writeJSONStatus(w, status, map[string]any{"error": "invalid_client"})
 		return
 	}
+	// scope 已由授权码固定为 mcp。刷新时省略则继续沿用；显式提供时只接受同一个 mcp，不能在刷新时扩大或更换 scope。
+	if grantType == "refresh_token" {
+		scope, scopeError := canonicalMCPScope(r.PostForm["scope"])
+		if scopeError != "" {
+			slog.Warn("OAuth token request rejected",
+				"oauth_error", scopeError,
+				"status", http.StatusBadRequest,
+				"grant_type", grantType,
+				"has_resource", hasResource,
+				"has_client_id", hasClientID,
+			)
+			writeJSONStatus(w, http.StatusBadRequest, map[string]any{"error": scopeError})
+			return
+		}
+		// 统一写回规范化后的 mcp，避免显式传入带空白的 "  mcp  " 原样泄漏到响应体。
+		r.PostForm.Set("scope", scope)
+		r.Form.Set("scope", scope)
+	}
 	// resource 已在授权码或 Refresh Grant 中绑定；客户端在 Token 请求中省略时沿用原绑定，
 	// 显式提供时仍由 TokenStore 校验是否与原绑定一致。
 	if len(r.PostForm["resource"]) == 1 && resource == "" {
@@ -552,7 +600,7 @@ func parseOAuthTokenForm(r *http.Request) error {
 	if len(r.URL.Query()["resource"]) != 0 {
 		return errors.New("parameter resource must be supplied in the request body")
 	}
-	singleValueFields := []string{"grant_type", "code", "redirect_uri", "client_id", "code_verifier", "refresh_token", "client_secret", "resource"}
+	singleValueFields := []string{"grant_type", "code", "redirect_uri", "client_id", "code_verifier", "refresh_token", "client_secret", "resource", "scope"}
 	for _, name := range singleValueFields {
 		if len(r.URL.Query()[name]) != 0 {
 			return fmt.Errorf("parameter %s must be supplied in the request body", name)

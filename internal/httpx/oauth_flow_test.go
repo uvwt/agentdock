@@ -2,6 +2,7 @@ package httpx
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -103,13 +104,14 @@ func TestOAuthDynamicRegistrationAuthorizationCodeAndRefreshFlow(t *testing.T) {
 		AccessToken  string `json:"access_token"`
 		RefreshToken string `json:"refresh_token"`
 		TokenType    string `json:"token_type"`
+		Scope        string `json:"scope"`
 		ExpiresIn    int    `json:"expires_in"`
 	}
 	if err := json.Unmarshal(tokenResponse.Body.Bytes(), &tokenPayload); err != nil {
 		t.Fatal(err)
 	}
 	if tokenPayload.AccessToken == "" || tokenPayload.RefreshToken == "" ||
-		tokenPayload.TokenType != "Bearer" || tokenPayload.ExpiresIn != 3600 {
+		tokenPayload.TokenType != "Bearer" || tokenPayload.Scope != mcpOAuthScope || tokenPayload.ExpiresIn != 3600 {
 		t.Fatalf("token payload = %#v", tokenPayload)
 	}
 	assertAuthorizedAccessToken(t, cfg, store, tokenPayload.AccessToken)
@@ -147,13 +149,14 @@ func TestOAuthDynamicRegistrationAuthorizationCodeAndRefreshFlow(t *testing.T) {
 	var refreshed struct {
 		AccessToken  string `json:"access_token"`
 		RefreshToken string `json:"refresh_token"`
+		Scope        string `json:"scope"`
 		ExpiresIn    int    `json:"expires_in"`
 	}
 	if err := json.Unmarshal(refreshResponse.Body.Bytes(), &refreshed); err != nil {
 		t.Fatal(err)
 	}
 	if refreshed.AccessToken == "" || refreshed.RefreshToken == "" ||
-		refreshed.RefreshToken == tokenPayload.RefreshToken || refreshed.ExpiresIn != 3600 {
+		refreshed.RefreshToken == tokenPayload.RefreshToken || refreshed.Scope != mcpOAuthScope || refreshed.ExpiresIn != 3600 {
 		t.Fatalf("refreshed token payload = %#v", refreshed)
 	}
 	assertAuthorizedAccessToken(t, cfg, store, refreshed.AccessToken)
@@ -213,6 +216,7 @@ func TestOAuthAuthorizePasswordGate(t *testing.T) {
 		!strings.Contains(page, "连接到 AgentDock") ||
 		!strings.Contains(page, "AgentDock 服务端密码") ||
 		!strings.Contains(page, ">验证并连接</button>") ||
+		!strings.Contains(page, `name="scope" value="mcp"`) ||
 		!strings.Contains(page, oauthTestRedirect) {
 		t.Fatalf("GET authorize status=%d body=%s", getResponse.Code, page)
 	}
@@ -560,6 +564,200 @@ func oauthTestConfig(t *testing.T) config.Config {
 	cfg.OAuthEnabled = true
 	cfg.OAuthServerURL = "https://agentdock.example"
 	return cfg
+}
+
+func TestOAuthMetadataAdvertisesMCPScope(t *testing.T) {
+	cfg := oauthTestConfig(t)
+	request := httptest.NewRequest(http.MethodGet, "/.well-known/oauth-authorization-server", nil)
+	authorizationServer := httptest.NewRecorder()
+	writeOAuthMetadata(authorizationServer, request, oauthMetadata(cfg, request))
+	assertMCPScopeMetadata(t, authorizationServer)
+
+	protectedResource := httptest.NewRecorder()
+	writeOAuthMetadata(protectedResource, request, protectedResourceMetadata(cfg, request))
+	assertMCPScopeMetadata(t, protectedResource)
+	var metadata map[string]any
+	if err := json.Unmarshal(protectedResource.Body.Bytes(), &metadata); err != nil {
+		t.Fatal(err)
+	}
+	if metadata["resource"] != cfg.OAuthServerURL+"/mcp" ||
+		fmt.Sprint(metadata["authorization_servers"]) != fmt.Sprint([]string{cfg.OAuthServerURL}) ||
+		fmt.Sprint(metadata["bearer_methods_supported"]) != fmt.Sprint([]string{"header"}) {
+		t.Fatalf("protected resource metadata = %#v", metadata)
+	}
+}
+
+func TestOAuthAuthorizationRejectsInvalidOrRepeatedScope(t *testing.T) {
+	t.Setenv("AGENTDOCK_OAUTH_PASSWORD", "")
+	t.Setenv("AGENTDOCK_OAUTH_TOKEN_SECRET", "token-signing-secret")
+	cfg := oauthTestConfig(t)
+	store := auth.NewOAuthStore()
+	clientID := oauthRegisteredClientID(t, store, oauthTestRedirect)
+
+	invalidScope := oauthAuthorizeValues(clientID, cfg.OAuthServerURL+"/mcp")
+	invalidScope.Set("scope", "openid")
+	assertAuthorizeRedirectError(t, cfg, store, invalidScope, "invalid_scope")
+
+	repeatedScope := oauthAuthorizeValues(clientID, cfg.OAuthServerURL+"/mcp")
+	repeatedScope["scope"] = []string{mcpOAuthScope, mcpOAuthScope}
+	assertAuthorizeRedirectError(t, cfg, store, repeatedScope, "invalid_request")
+
+	spacedScope := oauthAuthorizeValues(clientID, cfg.OAuthServerURL+"/mcp")
+	spacedScope.Set("scope", "mcp mcp")
+	assertAuthorizeRedirectError(t, cfg, store, spacedScope, "invalid_scope")
+
+	emptyScope := oauthAuthorizeValues(clientID, cfg.OAuthServerURL+"/mcp")
+	emptyScope.Set("scope", "")
+	assertAuthorizeRedirectError(t, cfg, store, emptyScope, "invalid_scope")
+
+	postWithQueryScope := formAuthorizeRequest(oauthAuthorizeValues(clientID, cfg.OAuthServerURL+"/mcp"))
+	postWithQueryScope.URL.RawQuery = "scope=mcp"
+	postResponse := httptest.NewRecorder()
+	handleAuthorizeForTest(postResponse, postWithQueryScope, cfg, store)
+	if postResponse.Code != http.StatusBadRequest || postResponse.Header().Get("Location") != "" {
+		t.Fatalf("POST query scope status=%d location=%q", postResponse.Code, postResponse.Header().Get("Location"))
+	}
+}
+
+func TestOAuthAuthorizationKeepsExplicitMCPScope(t *testing.T) {
+	t.Setenv("AGENTDOCK_OAUTH_PASSWORD", "")
+	t.Setenv("AGENTDOCK_OAUTH_TOKEN_SECRET", "token-signing-secret")
+	cfg := oauthTestConfig(t)
+	store := auth.NewOAuthStore()
+	clientID := oauthRegisteredClientID(t, store, oauthTestRedirect)
+	resource := cfg.OAuthServerURL + "/mcp"
+	values := oauthAuthorizeValues(clientID, resource)
+	values.Set("scope", "  mcp  ")
+
+	authorizeResponse := httptest.NewRecorder()
+	handleAuthorizeForTest(authorizeResponse, httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+values.Encode(), nil), cfg, store)
+	if authorizeResponse.Code != http.StatusFound {
+		t.Fatalf("authorize status = %d; body=%s", authorizeResponse.Code, authorizeResponse.Body.String())
+	}
+	location, err := url.Parse(authorizeResponse.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if location.Query().Get("iss") != "" {
+		t.Fatalf("authorization redirect unexpectedly includes iss: %s", location)
+	}
+	response := postTokenRequest(t, cfg, store, url.Values{
+		"grant_type":    {"authorization_code"},
+		"code":          {location.Query().Get("code")},
+		"redirect_uri":  {oauthTestRedirect},
+		"client_id":     {clientID},
+		"code_verifier": {oauthTestVerifier},
+		"resource":      {resource},
+	})
+	if response.Code != http.StatusOK {
+		t.Fatalf("token status = %d; body=%s", response.Code, response.Body.String())
+	}
+	var payload struct {
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+		Scope        string `json:"scope"`
+	}
+	if err := json.Unmarshal(response.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Scope != mcpOAuthScope {
+		t.Fatalf("scope = %q, want %q", payload.Scope, mcpOAuthScope)
+	}
+	assertAccessTokenScope(t, cfg, store, payload.AccessToken, mcpOAuthScope)
+
+	assertOAuthError(t, postTokenRequest(t, cfg, store, url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {payload.RefreshToken},
+		"client_id":     {clientID},
+		"scope":         {"openid"},
+	}), http.StatusBadRequest, "invalid_scope")
+
+	assertOAuthError(t, postTokenRequest(t, cfg, store, url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {payload.RefreshToken},
+		"client_id":     {clientID},
+		"scope":         {mcpOAuthScope, mcpOAuthScope},
+	}), http.StatusBadRequest, "invalid_request")
+
+	refreshedResponse := postTokenRequest(t, cfg, store, url.Values{
+		"grant_type":    {"refresh_token"},
+		"refresh_token": {payload.RefreshToken},
+		"client_id":     {clientID},
+		"scope":         {"  mcp  "},
+	})
+	if refreshedResponse.Code != http.StatusOK {
+		t.Fatalf("refresh status = %d; body=%s", refreshedResponse.Code, refreshedResponse.Body.String())
+	}
+	var refreshed struct {
+		AccessToken string `json:"access_token"`
+		Scope       string `json:"scope"`
+	}
+	if err := json.Unmarshal(refreshedResponse.Body.Bytes(), &refreshed); err != nil {
+		t.Fatal(err)
+	}
+	if refreshed.Scope != mcpOAuthScope {
+		t.Fatalf("refreshed scope = %q, want %q", refreshed.Scope, mcpOAuthScope)
+	}
+	assertAccessTokenScope(t, cfg, store, refreshed.AccessToken, mcpOAuthScope)
+}
+
+func assertAccessTokenScope(t *testing.T, cfg config.Config, store *auth.OAuthStore, accessToken, wantScope string) {
+	t.Helper()
+	request := httptest.NewRequest(http.MethodPost, cfg.OAuthServerURL+"/mcp", nil)
+	request.Header.Set("Authorization", "Bearer "+accessToken)
+	ctx := auth.WithOAuthRequest(request.Context(), cfg.OAuthServerURL, cfg.OAuthServerURL+"/mcp", "")
+	tokenInfo, err := newOAuthProtocolServer(cfg, store).ValidationBearerToken(request.WithContext(ctx))
+	if err != nil {
+		t.Fatalf("ValidationBearerToken() error = %v", err)
+	}
+	if got := tokenInfo.GetScope(); got != wantScope {
+		t.Fatalf("access token scope = %q, want %q", got, wantScope)
+	}
+}
+
+func assertMCPScopeMetadata(t *testing.T, response *httptest.ResponseRecorder) {
+	t.Helper()
+	if response.Code != http.StatusOK {
+		t.Fatalf("metadata status = %d; body=%s", response.Code, response.Body.String())
+	}
+	var metadata map[string]any
+	if err := json.Unmarshal(response.Body.Bytes(), &metadata); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(metadata["scopes_supported"]) != fmt.Sprint([]string{mcpOAuthScope}) {
+		t.Fatalf("scopes_supported = %#v", metadata["scopes_supported"])
+	}
+}
+
+func oauthAuthorizeValues(clientID, resource string) url.Values {
+	return url.Values{
+		"response_type":         {"code"},
+		"client_id":             {clientID},
+		"redirect_uri":          {oauthTestRedirect},
+		"code_challenge":        {oauthTestChallenge},
+		"code_challenge_method": {"S256"},
+		"resource":              {resource},
+		"state":                 {"scope-state"},
+	}
+}
+
+func assertAuthorizeRedirectError(t *testing.T, cfg config.Config, store *auth.OAuthStore, values url.Values, code string) {
+	t.Helper()
+	response := httptest.NewRecorder()
+	handleAuthorizeForTest(response, httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+values.Encode(), nil), cfg, store)
+	if response.Code != http.StatusFound {
+		t.Fatalf("authorize status = %d, want redirect; body=%s", response.Code, response.Body.String())
+	}
+	location, err := url.Parse(response.Header().Get("Location"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := location.Query().Get("error"); got != code {
+		t.Fatalf("redirect error = %q, want %q; location=%s", got, code, location)
+	}
+	if location.Query().Get("code") != "" || location.Query().Get("iss") != "" {
+		t.Fatalf("rejected authorization redirect = %s", location)
+	}
 }
 
 func TestOAuthAccessTokenTTLUsesConfiguration(t *testing.T) {
