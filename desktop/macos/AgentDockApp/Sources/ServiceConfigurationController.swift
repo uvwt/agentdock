@@ -11,6 +11,8 @@ struct EditableServiceSettings {
     let acpEnabled: Bool
     let acpProfiles: [ACPProfileConfiguration]
     let acpDefaultProfile: String
+    // nil 表示本次保存不触碰环境文件里的并发上限（保留用户手写值或 Core 默认值）。
+    let acpMaxConcurrentPrompts: Int?
 
     init(
         port: Int,
@@ -21,7 +23,8 @@ struct EditableServiceSettings {
         browserReuseExistingCDP: Bool,
         acpEnabled: Bool,
         acpProfiles: [ACPProfileConfiguration] = [],
-        acpDefaultProfile: String = ""
+        acpDefaultProfile: String = "",
+        acpMaxConcurrentPrompts: Int? = nil
     ) {
         self.port = port
         self.logLevel = logLevel
@@ -32,6 +35,7 @@ struct EditableServiceSettings {
         self.acpEnabled = acpEnabled
         self.acpProfiles = acpProfiles
         self.acpDefaultProfile = acpDefaultProfile
+        self.acpMaxConcurrentPrompts = acpMaxConcurrentPrompts
     }
 
     func validated() throws -> EditableServiceSettings {
@@ -39,6 +43,11 @@ struct EditableServiceSettings {
         let normalizedLogLevel = ServiceConfiguration.normalizedLogLevel(logLevel)
         guard ["debug", "info", "warn", "error"].contains(normalizedLogLevel) else {
             throw ValidationError(L10n.text("Log level must be debug, info, warn, or error."))
+        }
+
+        if let acpMaxConcurrentPrompts,
+           !ServiceConfiguration.acpMaxConcurrentPromptsRange.contains(acpMaxConcurrentPrompts) {
+            throw ValidationError(L10n.text("Maximum concurrent Coding Agent tasks must be a whole number from 1 to 10."))
         }
 
         let browserCDPURL = try Self.normalizeBrowserCDPURL(browserCDPURL)
@@ -115,7 +124,8 @@ struct EditableServiceSettings {
             browserReuseExistingCDP: browserReuseExistingCDP,
             acpEnabled: acpEnabled,
             acpProfiles: profiles,
-            acpDefaultProfile: defaultProfileID
+            acpDefaultProfile: defaultProfileID,
+            acpMaxConcurrentPrompts: acpMaxConcurrentPrompts
         )
     }
 
@@ -172,7 +182,7 @@ final class ServiceConfigurationController {
         let environmentURL = service.paths.environment
         let originalData = try readPrivateRegularFile(environmentURL)
         let environment = try ManagedEnvironment.load(from: environmentURL)
-        let replacements = [
+        var replacements = [
             "AGENTDOCK_PORT": String(settings.port),
             "AGENTDOCK_LOG_LEVEL": settings.logLevel,
             "AGENTDOCK_MCP_APPS_MODE": settings.mcpAppsMode.rawValue,
@@ -183,6 +193,9 @@ final class ServiceConfigurationController {
             "AGENTDOCK_ACP_PROFILES_JSON": try ACPDesktopConfiguration.encodeProfiles(settings.acpProfiles),
             "AGENTDOCK_ACP_DEFAULT_PROFILE": settings.acpDefaultProfile,
         ]
+        if let acpMaxConcurrentPrompts = settings.acpMaxConcurrentPrompts {
+            replacements["AGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS"] = String(acpMaxConcurrentPrompts)
+        }
         let updatedData = try environment.dataByUpdating(replacements, removing: ServiceConfiguration.removableLegacyKeys)
         let wasLoaded = service.isLoaded()
 

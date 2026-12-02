@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/uvwt/agentdock/internal/config"
 )
 
 func TestManagerPromptEventsPermissionAndPersistence(t *testing.T) {
@@ -1095,5 +1097,20 @@ func TestCodexNoRolloutResumeAfterRestartReturnsExplicitError(t *testing.T) {
 	defer func() { _ = restarted.Close() }()
 	if _, err := restarted.ResumeSession(context.Background(), created.Session.ID); errorCode(err) != "ACP_SESSION_NOT_PERSISTED" {
 		t.Fatalf("resume no-rollout error = %#v", err)
+	}
+}
+
+func TestNewManager_未指定并发上限时与Core默认值一致(t *testing.T) {
+	manager, err := NewManager(Options{
+		Home:       t.TempDir(),
+		DefaultCWD: t.TempDir(),
+		Agent:      AgentSpec{Name: "helper", Command: os.Args[0]},
+	})
+	if err != nil {
+		t.Fatalf("NewManager() error = %v", err)
+	}
+	defer func() { _ = manager.Close() }()
+	if got := cap(manager.runSlots); got != config.DefaultACPMaxPrompts {
+		t.Fatalf("默认 runSlots 容量 = %d，期望 %d", got, config.DefaultACPMaxPrompts)
 	}
 }

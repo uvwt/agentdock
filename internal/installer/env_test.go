@@ -18,6 +18,7 @@ func TestWriteCoreEnvironmentPreservesUnknownAndStripsLegacyNexusKeys(t *testing
 		"AGENTDOCK_NEXUS_ENDPOINT=https://legacy.example.test",
 		"AGENTDOCK_NEXUS_TOKEN=legacy-secret",
 		"AGENTDOCK_BROWSER_ENABLED=true",
+		"AGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS=9",
 		"",
 	}, "\n")
 	if err := os.WriteFile(envFile, []byte(initial), 0o600); err != nil {
@@ -50,6 +51,7 @@ func TestWriteCoreEnvironmentPreservesUnknownAndStripsLegacyNexusKeys(t *testing
 	}
 	for _, want := range []string{
 		"AGENTDOCK_BROWSER_ENABLED=true",
+		"AGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS=9",
 		"AGENTDOCK_AUTH_TOKEN=stable-token",
 		"AGENTDOCK_HOST=127.0.0.1",
 		"AGENTDOCK_PORT=8765",

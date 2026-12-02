@@ -94,7 +94,7 @@ func TestWindowsNativeControlPanelCarriesSettingsParity(t *testing.T) {
 	}
 	for _, want := range []string{
 		"BrowserEnabled", "BrowserReuseExistingCdp", "AcpEnabled", "AcpProfiles",
-		"ResolveAcpAdapter", "AddCustomProfile_Click", "AcpDefaultProfile", "McpAppsMode",
+		"ResolveAcpAdapter", "AddCustomProfile_Click", "AcpDefaultProfile", "AcpMaxConcurrentPrompts", "McpAppsMode",
 	} {
 		if !strings.Contains(capabilities, want) {
 			t.Fatalf("WinUI capabilities parity missing %q", want)
