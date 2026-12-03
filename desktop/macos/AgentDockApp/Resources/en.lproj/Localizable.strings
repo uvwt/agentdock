@@ -507,7 +507,6 @@
 "Temporary public address" = "Temporary public address";
 "Add custom Coding Agent" = "Add custom Coding Agent";
 "Maximum concurrent Coding Agent tasks: %d" = "Maximum concurrent Coding Agent tasks: %d (1–8)";
-"Maximum concurrent Coding Agent tasks detail" = "The default of 5 covers about two development cards plus a temporary query in the main chat. Raising a single machine to 8 is not recommended unless the machine and model quotas have plenty of headroom.";
 "Maximum concurrent Coding Agent tasks must be a whole number from 1 to 8." = "Maximum concurrent Coding Agent tasks must be a whole number from 1 to 8.";
 "Use NexusDock for the simplest connection experience. Advanced options are available when needed." = "Use NexusDock for the simplest connection experience. Advanced options are available when needed.";
 "Recommended connection" = "Recommended connection";

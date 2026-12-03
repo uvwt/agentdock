@@ -1210,17 +1210,11 @@ private struct CapabilitiesView: View {
                             .frame(width: 260, alignment: .leading)
                             .frame(maxWidth: .infinity, alignment: .leading)
 
-                            VStack(alignment: .leading, spacing: 6) {
-                                Stepper(
-                                    L10n.format("Maximum concurrent Coding Agent tasks: %d", acpMaxConcurrentPrompts),
-                                    value: $acpMaxConcurrentPrompts,
-                                    in: ServiceConfiguration.acpMaxConcurrentPromptsRange
-                                )
-                                Text(L10n.text("Maximum concurrent Coding Agent tasks detail"))
-                                    .font(.system(size: 11.5))
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
+                            Stepper(
+                                L10n.format("Maximum concurrent Coding Agent tasks: %d", acpMaxConcurrentPrompts),
+                                value: $acpMaxConcurrentPrompts,
+                                in: ServiceConfiguration.acpMaxConcurrentPromptsRange
+                            )
                             .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)

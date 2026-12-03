@@ -88,11 +88,7 @@
                                    Minimum="1"
                                    Maximum="8"
                                    SmallChange="1"
-                                   SpinButtonPlacementMode="Inline"/>
-                        <TextBlock x:Name="AcpMaxConcurrentPromptsDetail"
-                                   FontSize="11.5"
-                                   TextWrapping="Wrap"
-                                   Foreground="{ThemeResource TextFillColorSecondaryBrush}"/>
+                                   SpinButtonPlacementMode="Hidden"/>
                     </StackPanel>
                     </StackPanel>
                 </Border>

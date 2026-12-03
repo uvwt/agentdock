@@ -30,7 +30,6 @@ public sealed partial class CapabilitiesPage : Page
         SpecifiedBrowserModeItem.Content = UiText.Get("SpecifiedCdp");
         AddCustomProfileButton.Content = UiText.Get("AddCustomCodingAgent");
         AcpMaxConcurrentPromptsLabel.Text = UiText.Get("AcpMaxConcurrentPrompts");
-        AcpMaxConcurrentPromptsDetail.Text = UiText.Get("AcpMaxConcurrentPromptsDetail");
         AutomationProperties.SetName(AcpMaxConcurrentPromptsBox, UiText.Get("AcpMaxConcurrentPrompts"));
         McpAppsFullItem.Content = UiText.Get("Full");
         McpAppsCompactItem.Content = UiText.Get("Compact");
