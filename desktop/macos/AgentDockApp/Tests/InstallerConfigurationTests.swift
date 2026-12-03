@@ -82,7 +82,7 @@ struct InstallerConfigurationTests {
         precondition(ServiceConfiguration.load(from: serviceEnvironmentURL) != nil)
         precondition(ServiceConfiguration.load(from: serviceEnvironmentURL)?.acpMaxConcurrentPrompts == nil)
         precondition(ServiceConfiguration.defaultACPMaxConcurrentPrompts == 5)
-        for validValue in [1, 10] {
+        for validValue in [1, 8] {
             try Data("AGENTDOCK_PORT=8765\nAGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS=\(validValue)\n".utf8).write(to: serviceEnvironmentURL)
             precondition(ServiceConfiguration.load(from: serviceEnvironmentURL)?.acpMaxConcurrentPrompts == validValue)
         }
@@ -90,6 +90,14 @@ struct InstallerConfigurationTests {
             try Data("AGENTDOCK_PORT=8765\nAGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS=\(invalidValue)\n".utf8).write(to: serviceEnvironmentURL)
             precondition(ServiceConfiguration.load(from: serviceEnvironmentURL) == nil)
         }
+        // 默认 profile 校验要求至少存在一个可选中的 profile，这里给一个内置 codex，避免与并发上限无关的校验先行失败。
+        let concurrencyProbeProfile = ACPProfileConfiguration(
+            id: "codex",
+            kind: .codex,
+            command: "codex",
+            args: [],
+            enabled: true
+        )
         let validatedMaxPrompts = try EditableServiceSettings(
             port: 8765,
             logLevel: "info",
@@ -98,6 +106,7 @@ struct InstallerConfigurationTests {
             browserCDPURL: "",
             browserReuseExistingCDP: false,
             acpEnabled: false,
+            acpProfiles: [concurrencyProbeProfile],
             acpMaxConcurrentPrompts: 8
         ).validated()
         precondition(validatedMaxPrompts.acpMaxConcurrentPrompts == 8)
