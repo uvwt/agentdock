@@ -47,7 +47,7 @@ struct EditableServiceSettings {
 
         if let acpMaxConcurrentPrompts,
            !ServiceConfiguration.acpMaxConcurrentPromptsRange.contains(acpMaxConcurrentPrompts) {
-            throw ValidationError(L10n.text("Maximum concurrent Coding Agent tasks must be a whole number from 1 to 10."))
+            throw ValidationError(L10n.text("Maximum concurrent Coding Agent tasks must be a whole number from 1 to 8."))
         }
 
         let browserCDPURL = try Self.normalizeBrowserCDPURL(browserCDPURL)

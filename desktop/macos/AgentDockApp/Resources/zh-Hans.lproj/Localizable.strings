@@ -506,9 +506,9 @@
 "Specified CDP" = "指定 CDP";
 "Temporary public address" = "临时公网地址";
 "Add custom Coding Agent" = "添加自定义ACP";
-"Maximum concurrent Coding Agent tasks: %d" = "Coding Agent 最大并发数：%d（1～10）";
-"Maximum concurrent Coding Agent tasks detail" = "默认值 5 用于同时容纳约两张开发卡加主聊天临时查询。不建议把单机拉到 10，除非机器和模型配额都有余量。";
-"Maximum concurrent Coding Agent tasks must be a whole number from 1 to 10." = "Coding Agent 最大并发数必须是 1 到 10 之间的整数。";
+"Maximum concurrent Coding Agent tasks: %d" = "Coding Agent 最大并发数：%d（1～8）";
+"Maximum concurrent Coding Agent tasks detail" = "默认值 5 用于同时容纳约两张开发卡加主聊天临时查询。不建议把单机拉到 8，除非机器和模型配额都有余量。";
+"Maximum concurrent Coding Agent tasks must be a whole number from 1 to 8." = "Coding Agent 最大并发数必须是 1 到 8 之间的整数。";
 "Use NexusDock for the simplest connection experience. Advanced options are available when needed." = "推荐通过 NexusDock 连接；需要时再使用高级连接选项。";
 "Recommended connection" = "推荐连接";
 "Connect this device to NexusDock." = "将这台设备连接到 NexusDock。";

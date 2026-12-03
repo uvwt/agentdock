@@ -256,7 +256,7 @@ func TestLoadControlPanelSettingsACPMaxConcurrentPrompts(t *testing.T) {
 		t.Fatalf("缺少字段时 ACPMaxConcurrentPrompts = %d, want 0", settings.ACPMaxConcurrentPrompts)
 	}
 
-	for _, value := range []string{"1", "10"} {
+	for _, value := range []string{"1", "8"} {
 		settings, err := load(t, `{"port":8765,"log_level":"info","acp_max_concurrent_prompts":`+value+`}`)
 		if err != nil {
 			t.Fatalf("边界值 %s 应该合法: %v", value, err)
@@ -266,7 +266,7 @@ func TestLoadControlPanelSettingsACPMaxConcurrentPrompts(t *testing.T) {
 		}
 	}
 
-	for _, value := range []string{"-1", "11", "100"} {
+	for _, value := range []string{"-1", "9", "11", "100"} {
 		if _, err := load(t, `{"port":8765,"log_level":"info","acp_max_concurrent_prompts":`+value+`}`); err == nil {
 			t.Fatalf("越界的 acp_max_concurrent_prompts=%s 被接受", value)
 		}
@@ -284,7 +284,7 @@ func TestPlatformPrepareCoreEnvironmentInjectsACPMaxConcurrentPrompts(t *testing
 		{name: "旧设置文件且宿主机无值时不写入", settingsJSON: `{"port":18765,"log_level":"info"}`, wantValue: ""},
 		{name: "旧设置文件时保留宿主机显式值", settingsJSON: `{"port":18765,"log_level":"info"}`, hostValue: "3", wantValue: "3"},
 		{name: "控制面板保存的值覆盖宿主机值", settingsJSON: `{"port":18765,"log_level":"info","acp_max_concurrent_prompts":6}`, hostValue: "3", wantValue: "6"},
-		{name: "控制面板保存的值写入 Core 环境", settingsJSON: `{"port":18765,"log_level":"info","acp_max_concurrent_prompts":10}`, wantValue: "10"},
+		{name: "控制面板保存的值写入 Core 环境", settingsJSON: `{"port":18765,"log_level":"info","acp_max_concurrent_prompts":8}`, wantValue: "8"},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {

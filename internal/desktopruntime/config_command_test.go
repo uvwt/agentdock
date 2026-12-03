@@ -77,8 +77,8 @@ func TestValidateConfigUpdate(t *testing.T) {
 		t.Fatalf("valid never-expiring OAuth access token TTL rejected: %v", err)
 	}
 
-	// 0 表示未配置（继承环境变量或 Core 默认值 5），1 与 10 是合法边界。
-	for _, value := range []int{0, 1, 5, 10} {
+	// 0 表示未配置（继承环境变量或 Core 默认值 5），1 与 8 是合法边界。
+	for _, value := range []int{0, 1, 5, 8} {
 		request := valid
 		request.ACPMaxConcurrentPrompts = value
 		if err := validateConfigUpdate(request); err != nil {
@@ -109,7 +109,7 @@ func TestValidateConfigUpdate(t *testing.T) {
 }
 
 func TestRunConfigCommandRejectsOutOfRangeACPMaxConcurrentPrompts(t *testing.T) {
-	for _, value := range []string{"-1", "11"} {
+	for _, value := range []string{"-1", "9", "11"} {
 		t.Run(value, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			err := RunConfigCommand(context.Background(), []string{
@@ -122,8 +122,8 @@ func TestRunConfigCommandRejectsOutOfRangeACPMaxConcurrentPrompts(t *testing.T) 
 			if err == nil {
 				t.Fatalf("越界参数 --acp-max-concurrent-prompts=%s 被接受", value)
 			}
-			if !strings.Contains(err.Error(), "1 到 10") {
-				t.Fatalf("错误信息应说明 1 到 10 范围，实际: %v", err)
+			if !strings.Contains(err.Error(), "1 到 8") {
+				t.Fatalf("错误信息应说明 1 到 8 范围，实际: %v", err)
 			}
 		})
 	}

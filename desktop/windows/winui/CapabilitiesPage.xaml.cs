@@ -279,7 +279,7 @@ public sealed partial class CapabilitiesPage : Page
         SaveStatus.Text = UiText.Get("Saving");
         try
         {
-            // NumberBox 清空时 Value 为 NaN，也可能输入小数；只接受 1～10 的整数，避免把非法值交给 Core 在重启时才失败。
+            // NumberBox 清空时 Value 为 NaN，也可能输入小数；只接受 1～8 的整数，避免把非法值交给 Core 在重启时才失败。
             var maxPrompts = AcpMaxConcurrentPromptsBox.Value;
             if (double.IsNaN(maxPrompts) || maxPrompts != Math.Floor(maxPrompts) ||
                 maxPrompts < ControlPanelSettings.MinAcpMaxConcurrentPrompts ||

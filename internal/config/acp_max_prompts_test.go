@@ -38,7 +38,7 @@ func TestFromEnv_ACP并发上限合法边界可以启动(t *testing.T) {
 	}{
 		{raw: "1", want: 1},
 		{raw: "5", want: 5},
-		{raw: "10", want: 10},
+		{raw: "8", want: 8},
 	} {
 		t.Run(tc.raw, func(t *testing.T) {
 			enableACPForTest(t)
@@ -62,7 +62,7 @@ func TestFromEnv_ACP并发上限合法边界可以启动(t *testing.T) {
 
 func TestFromEnv_ACP并发上限越界或非数字时启动失败(t *testing.T) {
 	// 0 必须报错，而不是被 Normalize 当成「未设置」静默回填默认值。
-	for _, value := range []string{"0", "11", "-1", "abc", "2.5"} {
+	for _, value := range []string{"0", "9", "11", "-1", "abc", "2.5"} {
 		t.Run(value, func(t *testing.T) {
 			enableACPForTest(t)
 			t.Setenv("AGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS", value)
@@ -78,8 +78,8 @@ func TestFromEnv_ACP并发上限越界或非数字时启动失败(t *testing.T) 
 	}
 }
 
-func TestValidACPMaxPrompts_范围为1到10(t *testing.T) {
-	for value, want := range map[int]bool{-1: false, 0: false, 1: true, 5: true, 10: true, 11: false} {
+func TestValidACPMaxPrompts_范围为1到8(t *testing.T) {
+	for value, want := range map[int]bool{-1: false, 0: false, 1: true, 5: true, 8: true, 9: false, 11: false} {
 		if got := ValidACPMaxPrompts(value); got != want {
 			t.Fatalf("ValidACPMaxPrompts(%d) = %v，期望 %v", value, got, want)
 		}

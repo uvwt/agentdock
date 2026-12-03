@@ -55,7 +55,7 @@ struct ServiceConfiguration: Equatable {
     ]
     // 与 Core 的 ACP 最大并发取值保持一致（internal/config: DefaultACPMaxPrompts / MinACPMaxPrompts / MaxACPMaxPrompts）。
     static let defaultACPMaxConcurrentPrompts = 5
-    static let acpMaxConcurrentPromptsRange = 1...10
+    static let acpMaxConcurrentPromptsRange = 1...8
     // 旧配置键只用于读取迁移或已停止使用；新版保存时统一清除，避免继续形成双写状态。
     static let removableLegacyKeys: Set<String> = [
         "AGENTDOCK_MCP_APPS_ENABLED",

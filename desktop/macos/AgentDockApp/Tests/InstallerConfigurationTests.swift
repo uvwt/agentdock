@@ -98,10 +98,10 @@ struct InstallerConfigurationTests {
             browserCDPURL: "",
             browserReuseExistingCDP: false,
             acpEnabled: false,
-            acpMaxConcurrentPrompts: 10
+            acpMaxConcurrentPrompts: 8
         ).validated()
-        precondition(validatedMaxPrompts.acpMaxConcurrentPrompts == 10)
-        expectFailure(L10n.text("Maximum concurrent Coding Agent tasks must be a whole number from 1 to 10.")) {
+        precondition(validatedMaxPrompts.acpMaxConcurrentPrompts == 8)
+        expectFailure(L10n.text("Maximum concurrent Coding Agent tasks must be a whole number from 1 to 8.")) {
             _ = try EditableServiceSettings(
                 port: 8765,
                 logLevel: "info",
@@ -110,7 +110,7 @@ struct InstallerConfigurationTests {
                 browserCDPURL: "",
                 browserReuseExistingCDP: false,
                 acpEnabled: false,
-                acpMaxConcurrentPrompts: 11
+                acpMaxConcurrentPrompts: 9
             ).validated()
         }
 

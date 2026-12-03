@@ -26,11 +26,11 @@ const (
 )
 
 // ACP 最大并发 prompt 数。默认 5 用来同时容纳约两张开发卡加主聊天临时查询；
-// 合法范围 1～10，上限 10 是单机与模型配额的保护线。所有启动入口（命令行、系统服务、桌面端）共用同一组取值。
+// 合法范围 1～8，上限 8 是单机与模型配额的保护线，与既有校验保持一致，不放宽硬顶。所有启动入口（命令行、系统服务、桌面端）共用同一组取值。
 const (
 	DefaultACPMaxPrompts = 5
 	MinACPMaxPrompts     = 1
-	MaxACPMaxPrompts     = 10
+	MaxACPMaxPrompts     = 8
 )
 
 // ValidACPMaxPrompts 判断 ACP 最大并发是否落在合法范围内。

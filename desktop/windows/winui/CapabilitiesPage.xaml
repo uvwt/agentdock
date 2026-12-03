@@ -86,7 +86,7 @@
                                    Width="140"
                                    HorizontalAlignment="Left"
                                    Minimum="1"
-                                   Maximum="10"
+                                   Maximum="8"
                                    SmallChange="1"
                                    SpinButtonPlacementMode="Inline"/>
                         <TextBlock x:Name="AcpMaxConcurrentPromptsDetail"
