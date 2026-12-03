@@ -110,7 +110,7 @@ struct InstallerConfigurationTests {
             acpMaxConcurrentPrompts: 8
         ).validated()
         precondition(validatedMaxPrompts.acpMaxConcurrentPrompts == 8)
-        expectFailure(L10n.text("Maximum concurrent Coding Agent tasks must be a whole number from 1 to 8.")) {
+        expectFailure(L10n.text("Maximum concurrent tasks must be a whole number from 1 to 8.")) {
             _ = try EditableServiceSettings(
                 port: 8765,
                 logLevel: "info",

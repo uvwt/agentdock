@@ -845,8 +845,8 @@ Update now?</value>
   <data name="ReuseLocalBrowser" xml:space="preserve"><value>Reuse local browser</value></data>
   <data name="SpecifiedCdp" xml:space="preserve"><value>Specified CDP address</value></data>
   <data name="AddCustomCodingAgent" xml:space="preserve"><value>Add custom Coding Agent</value></data>
-  <data name="AcpMaxConcurrentPrompts" xml:space="preserve"><value>Maximum concurrent Coding Agent tasks</value></data>
-  <data name="AcpMaxConcurrentPromptsRange" xml:space="preserve"><value>Maximum concurrent Coding Agent tasks must be a whole number from 1 to 8.</value></data>
+  <data name="AcpMaxConcurrentPrompts" xml:space="preserve"><value>Maximum concurrent tasks</value></data>
+  <data name="AcpMaxConcurrentPromptsRange" xml:space="preserve"><value>Maximum concurrent tasks must be a whole number from 1 to 8.</value></data>
   <data name="DefaultCodingAgent" xml:space="preserve"><value>Default Coding Agent</value></data>
   <data name="ArgumentsOnePerLine" xml:space="preserve"><value>Arguments (one per line)</value></data>
   <data name="Saving" xml:space="preserve"><value>Saving…</value></data>

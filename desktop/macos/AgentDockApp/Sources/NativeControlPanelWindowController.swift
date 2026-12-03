@@ -1211,7 +1211,7 @@ private struct CapabilitiesView: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
 
                             Stepper(
-                                L10n.format("Maximum concurrent Coding Agent tasks: %d", acpMaxConcurrentPrompts),
+                                L10n.format("Maximum concurrent tasks: %d", acpMaxConcurrentPrompts),
                                 value: $acpMaxConcurrentPrompts,
                                 in: ServiceConfiguration.acpMaxConcurrentPromptsRange
                             )
