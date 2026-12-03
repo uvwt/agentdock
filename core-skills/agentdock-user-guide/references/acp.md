@@ -129,6 +129,7 @@ Profile 规则：
 - `codex`、`claude`、`grok` 是内置类型的固定 ID，因此天然保持单实例；
 - `custom` 可以配置多个，但每个 Profile ID 必须唯一；
 - 每个启用 Profile 使用独立 ACP Manager 和持久会话 identity，session/run/interaction 不跨 Profile 混用；
+- 单 Profile 的最大并发 prompt 上限由 `AGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS`（桌面控制面板可配置）控制，所有启动入口默认均为 `5`，可设置范围 `1～8`（超出范围会阻止启动）；`5` 用来同时容纳约两张开发卡加主聊天临时查询，机器和模型配额没有余量时不建议直接拉到 `8`。
 
 保存后重启或重建真正承载 AgentDock Core 的运行单元，让新环境重新加载。
 

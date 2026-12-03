@@ -845,6 +845,8 @@
   <data name="ReuseLocalBrowser" xml:space="preserve"><value>复用本机浏览器</value></data>
   <data name="SpecifiedCdp" xml:space="preserve"><value>指定 CDP 地址</value></data>
   <data name="AddCustomCodingAgent" xml:space="preserve"><value>添加自定义ACP</value></data>
+  <data name="AcpMaxConcurrentPrompts" xml:space="preserve"><value>最大并发数</value></data>
+  <data name="AcpMaxConcurrentPromptsRange" xml:space="preserve"><value>最大并发数必须是 1 到 8 之间的整数。</value></data>
   <data name="DefaultCodingAgent" xml:space="preserve"><value>默认</value></data>
   <data name="ArgumentsOnePerLine" xml:space="preserve"><value>参数（每行一个）</value></data>
   <data name="Saving" xml:space="preserve"><value>正在保存…</value></data>

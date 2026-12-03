@@ -37,7 +37,7 @@ func TestNormalizeDisabledACPClearsProgrammaticResiduals(t *testing.T) {
 func assertDisabledACPDefaults(t *testing.T, cfg Config) {
 	t.Helper()
 	if cfg.ACPEnabled || cfg.ACPProfiles != nil || cfg.ACPDefaultProfile != "" ||
-		cfg.ACPMaxPrompts != 2 || cfg.ACPInteractionMS != 300000 {
+		cfg.ACPMaxPrompts != 5 || cfg.ACPInteractionMS != 300000 {
 		t.Fatalf("disabled ACP defaults = %#v", cfg)
 	}
 }

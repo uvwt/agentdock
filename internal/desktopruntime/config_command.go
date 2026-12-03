@@ -27,6 +27,8 @@ type ConfigUpdateRequest struct {
 	ACPEnabled              bool
 	ACPProfiles             []agentconfig.ACPProfile
 	ACPDefaultProfile       string
+	// ACPMaxConcurrentPrompts 为 0 表示尚未在桌面端配置：启动时继承宿主机环境变量，最终回落到 Core 默认值。
+	ACPMaxConcurrentPrompts int
 }
 
 func RunConfigCommand(ctx context.Context, args []string, stdout, stderr io.Writer) error {
@@ -48,6 +50,10 @@ func RunConfigCommand(ctx context.Context, args []string, stdout, stderr io.Writ
 		acpEnabled := flags.Bool("acp-enabled", false, "启用 Coding Agent")
 		acpProfilesJSON := flags.String("acp-profiles-json", "", "多个 ACP Profile 的 JSON 数组")
 		acpDefaultProfile := flags.String("acp-default-profile", "", "默认 ACP Profile ID")
+		acpMaxConcurrentPrompts := flags.Int("acp-max-concurrent-prompts", 0, fmt.Sprintf(
+			"ACP 最大并发 prompt 数（%d 到 %d）；0 表示继承环境变量或使用默认值 %d",
+			agentconfig.MinACPMaxPrompts, agentconfig.MaxACPMaxPrompts, agentconfig.DefaultACPMaxPrompts,
+		))
 		acpAgent := flags.String("acp-agent", "codex", "Coding Agent 预设")
 		acpCommand := flags.String("acp-command", "", "自定义 ACP Adapter 可执行文件绝对路径")
 		acpArgsJSON := flags.String("acp-args-json", "[]", "自定义 ACP Adapter 参数 JSON 字符串数组")
@@ -92,6 +98,7 @@ func RunConfigCommand(ctx context.Context, args []string, stdout, stderr io.Writ
 			ACPEnabled:              *acpEnabled,
 			ACPProfiles:             acpProfiles,
 			ACPDefaultProfile:       strings.TrimSpace(*acpDefaultProfile),
+			ACPMaxConcurrentPrompts: *acpMaxConcurrentPrompts,
 		}
 		if err := validateConfigUpdate(request); err != nil {
 			return err
@@ -139,6 +146,10 @@ func validateConfigUpdate(request ConfigUpdateRequest) error {
 		default:
 			return errors.New("浏览器 CDP 地址必须使用 http、https、ws 或 wss")
 		}
+	}
+	if request.ACPMaxConcurrentPrompts != 0 && !agentconfig.ValidACPMaxPrompts(request.ACPMaxConcurrentPrompts) {
+		return fmt.Errorf("ACP 最大并发必须是 %d 到 %d 之间的整数: %d",
+			agentconfig.MinACPMaxPrompts, agentconfig.MaxACPMaxPrompts, request.ACPMaxConcurrentPrompts)
 	}
 	if len(request.ACPProfiles) == 0 {
 		if request.ACPEnabled {

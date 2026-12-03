@@ -25,7 +25,7 @@
 | `AGENTDOCK_ACP_COMMAND` | 旧单 ACP Adapter 命令；仅用于升级读取兼容，新配置不再写入 | 旧版自定义/高级 ACP 配置 |
 | `AGENTDOCK_ACP_ARGS_JSON` | 旧单 ACP Adapter 参数；仅用于升级读取兼容，新配置不再写入 | 旧版自定义/高级 ACP 配置 |
 | `AGENTDOCK_ACP_ENV_FROM_ENV_JSON` | 旧单 ACP 环境映射；仅用于升级读取兼容，新配置不再写入 | 旧版高级 ACP 配置 |
-| `AGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS` | ACP 并发 prompt 上限 | 高级 ACP 配置 |
+| `AGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS` | ACP 并发 prompt 上限；默认 `5`，合法范围 `1～8`（超出范围会阻止启动） | Desktop 设置或启动环境 |
 | `AGENTDOCK_ACP_INTERACTION_TIMEOUT_MS` | ACP 交互超时 | 高级 ACP 配置 |
 | `AGENTDOCK_SERVER_URL` | 对外服务 Origin | 公网/OAuth 安装流程 |
 | `AGENTDOCK_OAUTH_ENABLED` | 是否启用 OAuth | 安装器/公网访问配置 |
@@ -47,6 +47,7 @@ Coding Agent 的发现、Codex / Claude Adapter 安装、Grok stdio 模式、平
 - Docker 的环境变量属于容器创建配置。Compose 文件或 env file 修改后，如果容器没有被重新创建，新进程可能仍使用旧的容器配置。
 - MCP Apps 启用时，多步骤任务通过 `task_create` 唯一挂载一张 live Task 卡片；后续 `task_manage` checkpoint / final_review / complete 只更新持久化 Task，卡片使用现有 `task_manage action=get` 原地读取权威状态，不再重复挂载 Task UI。该行为在 `full` 和 `compact` 模式下保持一致；旧的 `task_manage action=create` 只保留创建兼容，不再承担 live Task UI 入口。
 - `AGENTDOCK_COMMAND_ENV_FROM_ENV_JSON` 只允许显式映射；它不会自动把登录 Shell 的全部环境传给 `exec_command`。
+- `AGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS` 默认为 `5`（所有启动入口未显式设置时统一生效），可设置范围 `1～8`，超出范围启动失败。`5` 用来同时容纳约两张开发卡加主聊天临时查询；不建议在机器资源和模型配额没有余量时把单机拉到 `8`。已有配置缺少该字段时沿用新默认值 `5`，环境变量或桌面设置里已经显式配置的值会被保留，启动时不会被覆盖。
 
 ## 判断“配置没生效”时
 

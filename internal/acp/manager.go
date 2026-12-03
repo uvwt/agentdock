@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/uvwt/agentdock/internal/config"
 )
 
 type Manager struct {
@@ -47,7 +49,7 @@ func NewManager(opts Options) (*Manager, error) {
 		return nil, errors.New("ACP agent name and command are required")
 	}
 	if opts.MaxConcurrentRuns <= 0 {
-		opts.MaxConcurrentRuns = 2
+		opts.MaxConcurrentRuns = config.DefaultACPMaxPrompts
 	}
 	if opts.InteractionTimeout <= 0 {
 		opts.InteractionTimeout = 5 * time.Minute

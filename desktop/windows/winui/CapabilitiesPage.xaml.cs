@@ -29,6 +29,8 @@ public sealed partial class CapabilitiesPage : Page
         ReuseBrowserModeItem.Content = UiText.Get("ReuseLocalBrowser");
         SpecifiedBrowserModeItem.Content = UiText.Get("SpecifiedCdp");
         AddCustomProfileButton.Content = UiText.Get("AddCustomCodingAgent");
+        AcpMaxConcurrentPromptsLabel.Text = UiText.Get("AcpMaxConcurrentPrompts");
+        AutomationProperties.SetName(AcpMaxConcurrentPromptsBox, UiText.Get("AcpMaxConcurrentPrompts"));
         McpAppsFullItem.Content = UiText.Get("Full");
         McpAppsCompactItem.Content = UiText.Get("Compact");
         McpAppsOffItem.Content = UiText.Get("Off");
@@ -63,6 +65,9 @@ public sealed partial class CapabilitiesPage : Page
         SelectBrowserMode(settings);
         BrowserCdpUrlTextBox.Text = settings.BrowserCdpUrl;
         CodingAgentEnabledToggle.IsOn = settings.AcpEnabled;
+        AcpMaxConcurrentPromptsBox.Value = settings.AcpMaxConcurrentPrompts == 0
+            ? ControlPanelSettings.DefaultAcpMaxConcurrentPrompts
+            : settings.AcpMaxConcurrentPrompts;
         UpdateCodingAgentDetail(settings);
         McpAppsDetail.Text = UiText.Get("McpAppsDetail");
         SelectComboTag(McpAppsModeComboBox, string.IsNullOrWhiteSpace(settings.McpAppsMode) ? "full" : settings.McpAppsMode);
@@ -273,6 +278,15 @@ public sealed partial class CapabilitiesPage : Page
         SaveStatus.Text = UiText.Get("Saving");
         try
         {
+            // NumberBox 清空时 Value 为 NaN，也可能输入小数；只接受 1～8 的整数，避免把非法值交给 Core 在重启时才失败。
+            var maxPrompts = AcpMaxConcurrentPromptsBox.Value;
+            if (double.IsNaN(maxPrompts) || maxPrompts != Math.Floor(maxPrompts) ||
+                maxPrompts < ControlPanelSettings.MinAcpMaxConcurrentPrompts ||
+                maxPrompts > ControlPanelSettings.MaxAcpMaxConcurrentPrompts)
+            {
+                throw new InvalidOperationException(UiText.Get("AcpMaxConcurrentPromptsRange"));
+            }
+            _settings.AcpMaxConcurrentPrompts = (int)maxPrompts;
             if (_settings.AcpEnabled)
             {
                 var enabledProfiles = _settings.AcpProfiles.Where(profile => profile.Enabled).ToList();
