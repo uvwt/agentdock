@@ -78,6 +78,18 @@
                                 HorizontalAlignment="Left"
                                 Click="AddCustomProfile_Click"/>
                     </StackPanel>
+                    <StackPanel Padding="13,0,13,12" Spacing="6">
+                        <TextBlock x:Name="AcpMaxConcurrentPromptsLabel"
+                                   FontSize="13"
+                                   TextWrapping="Wrap"/>
+                        <NumberBox x:Name="AcpMaxConcurrentPromptsBox"
+                                   Width="140"
+                                   HorizontalAlignment="Left"
+                                   Minimum="1"
+                                   Maximum="8"
+                                   SmallChange="1"
+                                   SpinButtonPlacementMode="Hidden"/>
+                    </StackPanel>
                     </StackPanel>
                 </Border>
 

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	agentconfig "github.com/uvwt/agentdock/internal/config"
@@ -212,5 +213,116 @@ func TestPlatformPrepareCoreEnvironmentRecoversCorruptGeneratedCredentialsConsis
 	}
 	if got := os.Getenv("AGENTDOCK_SERVER_URL"); got != "https://agentdock.example" {
 		t.Fatalf("AGENTDOCK_SERVER_URL = %q", got)
+	}
+}
+
+func TestEffectiveACPMaxPrompts(t *testing.T) {
+	cases := []struct {
+		name       string
+		configured int
+		inherited  string
+		want       string
+	}{
+		{name: "控制面板保存的值优先于宿主机环境变量", configured: 6, inherited: "3", want: "6"},
+		{name: "设置文件没有该字段时保留宿主机环境变量", inherited: " 3 ", want: "3"},
+		{name: "非法的宿主机值原样交给 Core 启动时拒绝", inherited: "99", want: "99"},
+		{name: "都没有时不写入，由 Core 使用默认值", want: ""},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			if got := effectiveACPMaxPrompts(test.configured, test.inherited); got != test.want {
+				t.Fatalf("effectiveACPMaxPrompts(%d, %q) = %q, want %q", test.configured, test.inherited, got, test.want)
+			}
+		})
+	}
+}
+
+func TestLoadControlPanelSettingsACPMaxConcurrentPrompts(t *testing.T) {
+	load := func(t *testing.T, content string) (controlPanelSettings, error) {
+		t.Helper()
+		root := t.TempDir()
+		if err := os.WriteFile(filepath.Join(root, "control-panel-settings.json"), []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return loadControlPanelSettings(root, 8765)
+	}
+
+	// 旧版本升级留下的设置文件没有该字段：保持 0，让启动流程回落到宿主机环境变量或 Core 默认值 5。
+	settings, err := load(t, `{"port":8765,"log_level":"info","acp_enabled":false}`)
+	if err != nil {
+		t.Fatalf("旧设置文件应该可以加载: %v", err)
+	}
+	if settings.ACPMaxConcurrentPrompts != 0 {
+		t.Fatalf("缺少字段时 ACPMaxConcurrentPrompts = %d, want 0", settings.ACPMaxConcurrentPrompts)
+	}
+
+	for _, value := range []string{"1", "8"} {
+		settings, err := load(t, `{"port":8765,"log_level":"info","acp_max_concurrent_prompts":`+value+`}`)
+		if err != nil {
+			t.Fatalf("边界值 %s 应该合法: %v", value, err)
+		}
+		if strconv.Itoa(settings.ACPMaxConcurrentPrompts) != value {
+			t.Fatalf("ACPMaxConcurrentPrompts = %d, want %s", settings.ACPMaxConcurrentPrompts, value)
+		}
+	}
+
+	for _, value := range []string{"-1", "9", "11", "100"} {
+		if _, err := load(t, `{"port":8765,"log_level":"info","acp_max_concurrent_prompts":`+value+`}`); err == nil {
+			t.Fatalf("越界的 acp_max_concurrent_prompts=%s 被接受", value)
+		}
+	}
+}
+
+func TestPlatformPrepareCoreEnvironmentInjectsACPMaxConcurrentPrompts(t *testing.T) {
+	const envName = "AGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS"
+	cases := []struct {
+		name         string
+		settingsJSON string
+		hostValue    string
+		wantValue    string // 空串表示不写入，由 Core 使用默认值 5
+	}{
+		{name: "旧设置文件且宿主机无值时不写入", settingsJSON: `{"port":18765,"log_level":"info"}`, wantValue: ""},
+		{name: "旧设置文件时保留宿主机显式值", settingsJSON: `{"port":18765,"log_level":"info"}`, hostValue: "3", wantValue: "3"},
+		{name: "控制面板保存的值覆盖宿主机值", settingsJSON: `{"port":18765,"log_level":"info","acp_max_concurrent_prompts":6}`, hostValue: "3", wantValue: "6"},
+		{name: "控制面板保存的值写入 Core 环境", settingsJSON: `{"port":18765,"log_level":"info","acp_max_concurrent_prompts":8}`, wantValue: "8"},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			root := t.TempDir()
+			for _, name := range append(append([]string(nil), managedCoreEnvironment...), "AGENTDOCK_RUNTIME_ROOT") {
+				t.Setenv(name, os.Getenv(name))
+			}
+			manifest := Manifest{
+				SchemaVersion:   SchemaVersion,
+				InstallRoot:     root,
+				AgentDockBinary: filepath.Join(root, "bin", "agentdock.exe"),
+				Host:            "127.0.0.1",
+				Port:            18765,
+				LocalMCPURL:     "http://127.0.0.1:18765/mcp",
+				TunnelMode:      "none",
+				InstallChannel:  "test",
+			}
+			if err := Save(filepath.Join(root, "runtime.json"), manifest); err != nil {
+				t.Fatalf("Save() error = %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "control-panel-settings.json"), []byte(test.settingsJSON), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			os.Unsetenv(envName)
+			if test.hostValue != "" {
+				t.Setenv(envName, test.hostValue)
+			}
+
+			if err := platformPrepareCoreEnvironment(root); err != nil {
+				t.Fatalf("platformPrepareCoreEnvironment() error = %v", err)
+			}
+			got, present := os.LookupEnv(envName)
+			if test.wantValue == "" && present {
+				t.Fatalf("%s = %q，期望不写入", envName, got)
+			}
+			if test.wantValue != "" && got != test.wantValue {
+				t.Fatalf("%s = %q, want %q", envName, got, test.wantValue)
+			}
+		})
 	}
 }

@@ -809,7 +809,8 @@ public sealed class RuntimeService : IDisposable
             $"--browser-reuse-existing-cdp={settings.BrowserReuseExistingCdp.ToString().ToLowerInvariant()}",
             $"--acp-enabled={settings.AcpEnabled.ToString().ToLowerInvariant()}",
             "--acp-profiles-json", JsonSerializer.Serialize(settings.AcpProfiles ?? []),
-            "--acp-default-profile", settings.AcpDefaultProfile ?? ""
+            "--acp-default-profile", settings.AcpDefaultProfile ?? "",
+            "--acp-max-concurrent-prompts", settings.AcpMaxConcurrentPrompts.ToString()
         };
         await RunNativeAgentDockAsync("config", arguments, cancellationToken);
     }

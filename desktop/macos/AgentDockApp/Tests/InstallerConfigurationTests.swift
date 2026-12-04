@@ -77,6 +77,68 @@ struct InstallerConfigurationTests {
         try Data("AGENTDOCK_PORT=8765\nAGENTDOCK_MCP_APPS_ENABLED=false\nAGENTDOCK_MCP_APPS_MODE=compact\n".utf8).write(to: serviceEnvironmentURL)
         precondition(ServiceConfiguration.load(from: serviceEnvironmentURL)?.mcpAppsMode == .compact)
 
+        // ACP 最大并发：未写入时保持 nil（交给 Core 默认值 5），合法边界可读取，非法值视为配置无效。
+        try Data("AGENTDOCK_PORT=8765\n".utf8).write(to: serviceEnvironmentURL)
+        precondition(ServiceConfiguration.load(from: serviceEnvironmentURL) != nil)
+        precondition(ServiceConfiguration.load(from: serviceEnvironmentURL)?.acpMaxConcurrentPrompts == nil)
+        precondition(ServiceConfiguration.defaultACPMaxConcurrentPrompts == 5)
+        for validValue in [1, 8] {
+            try Data("AGENTDOCK_PORT=8765\nAGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS=\(validValue)\n".utf8).write(to: serviceEnvironmentURL)
+            precondition(ServiceConfiguration.load(from: serviceEnvironmentURL)?.acpMaxConcurrentPrompts == validValue)
+        }
+        for invalidValue in ["0", "11", "abc"] {
+            try Data("AGENTDOCK_PORT=8765\nAGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS=\(invalidValue)\n".utf8).write(to: serviceEnvironmentURL)
+            precondition(ServiceConfiguration.load(from: serviceEnvironmentURL) == nil)
+        }
+        // 默认 profile 校验要求至少存在一个可选中的 profile，这里给一个内置 codex，避免与并发上限无关的校验先行失败。
+        let concurrencyProbeProfile = ACPProfileConfiguration(
+            id: "codex",
+            kind: .codex,
+            command: "codex",
+            args: [],
+            enabled: true
+        )
+        let validatedMaxPrompts = try EditableServiceSettings(
+            port: 8765,
+            logLevel: "info",
+            mcpAppsMode: .full,
+            browserEnabled: false,
+            browserCDPURL: "",
+            browserReuseExistingCDP: false,
+            acpEnabled: false,
+            acpProfiles: [concurrencyProbeProfile],
+            acpMaxConcurrentPrompts: 8
+        ).validated()
+        precondition(validatedMaxPrompts.acpMaxConcurrentPrompts == 8)
+        expectFailure(L10n.text("Maximum concurrent tasks must be a whole number from 1 to 8.")) {
+            _ = try EditableServiceSettings(
+                port: 8765,
+                logLevel: "info",
+                mcpAppsMode: .full,
+                browserEnabled: false,
+                browserCDPURL: "",
+                browserReuseExistingCDP: false,
+                acpEnabled: false,
+                acpMaxConcurrentPrompts: 9
+            ).validated()
+        }
+
+        // 保存其他设置（acpMaxConcurrentPrompts 为 nil）不能清掉用户手写的并发上限；显式保存时才写入新值。
+        let handWrittenText = "AGENTDOCK_PORT=8765\nAGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS=3\n"
+        let handWrittenEnvironment = ManagedEnvironment(
+            originalText: handWrittenText,
+            values: ManagedEnvironment.parseValues(handWrittenText)
+        )
+        let preservedValues = ManagedEnvironment.parseValues(String(decoding: try handWrittenEnvironment.dataByUpdating(
+            ["AGENTDOCK_LOG_LEVEL": "debug"],
+            removing: ServiceConfiguration.removableLegacyKeys
+        ), as: UTF8.self))
+        precondition(preservedValues["AGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS"] == "3")
+        let overwrittenValues = ManagedEnvironment.parseValues(String(decoding: try handWrittenEnvironment.dataByUpdating(
+            ["AGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS": "6"],
+            removing: ServiceConfiguration.removableLegacyKeys
+        ), as: UTF8.self))
+        precondition(overwrittenValues["AGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS"] == "6")
         let nexusIdentityURL = FileManager.default.temporaryDirectory
             .appendingPathComponent("agentdock-nexus-\(UUID().uuidString).json")
         defer { try? FileManager.default.removeItem(at: nexusIdentityURL) }

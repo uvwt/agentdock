@@ -51,7 +51,11 @@ struct ServiceConfiguration: Equatable {
         "AGENTDOCK_ACP_ENABLED",
         "AGENTDOCK_ACP_PROFILES_JSON",
         "AGENTDOCK_ACP_DEFAULT_PROFILE",
+        "AGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS",
     ]
+    // 与 Core 的 ACP 最大并发取值保持一致（internal/config: DefaultACPMaxPrompts / MinACPMaxPrompts / MaxACPMaxPrompts）。
+    static let defaultACPMaxConcurrentPrompts = 5
+    static let acpMaxConcurrentPromptsRange = 1...8
     // 旧配置键只用于读取迁移或已停止使用；新版保存时统一清除，避免继续形成双写状态。
     static let removableLegacyKeys: Set<String> = [
         "AGENTDOCK_MCP_APPS_ENABLED",
@@ -77,6 +81,8 @@ struct ServiceConfiguration: Equatable {
     let acpEnabled: Bool
     let acpProfiles: [ACPProfileConfiguration]
     let acpDefaultProfile: String
+    // nil 表示环境文件没有写入该键：保持不动，由 Core 使用默认值。
+    let acpMaxConcurrentPrompts: Int?
 
     var healthHost: String {
         switch host {
@@ -137,6 +143,15 @@ struct ServiceConfiguration: Equatable {
         guard acpProfiles.contains(where: { $0.id == acpDefaultProfile }) else {
             return nil
         }
+        // 显式写入的非法并发上限与 Core 启动校验一致，视为配置无效。
+        var acpMaxConcurrentPrompts: Int?
+        if let raw = values["AGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS"]?.trimmingCharacters(in: .whitespacesAndNewlines),
+           !raw.isEmpty {
+            guard let parsed = Int(raw), acpMaxConcurrentPromptsRange.contains(parsed) else {
+                return nil
+            }
+            acpMaxConcurrentPrompts = parsed
+        }
         return ServiceConfiguration(
             host: host,
             port: port,
@@ -150,7 +165,8 @@ struct ServiceConfiguration: Equatable {
             browserReuseExistingCDP: parseBool(values["AGENTDOCK_BROWSER_REUSE_EXISTING_CDP"]),
             acpEnabled: acpEnabled,
             acpProfiles: acpProfiles,
-            acpDefaultProfile: acpDefaultProfile
+            acpDefaultProfile: acpDefaultProfile,
+            acpMaxConcurrentPrompts: acpMaxConcurrentPrompts
         )
     }
 

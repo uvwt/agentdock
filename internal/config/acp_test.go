@@ -57,7 +57,7 @@ func TestNormalizeACPProfileDoesNotRequireAllowedRoots(t *testing.T) {
 	if err := cfg.Normalize(); err != nil {
 		t.Fatal(err)
 	}
-	if cfg.ACPMaxPrompts != 2 || cfg.ACPInteractionMS != 300000 {
+	if cfg.ACPMaxPrompts != 5 || cfg.ACPInteractionMS != 300000 {
 		t.Fatalf("ACP defaults = prompts %d timeout %d", cfg.ACPMaxPrompts, cfg.ACPInteractionMS)
 	}
 }
@@ -83,7 +83,7 @@ func TestNormalizeACPRejectsUnsafeConfiguration(t *testing.T) {
 			cfg.ACPProfiles[0].EnvFromEnv = map[string]string{"BAD-NAME": "HOST_KEY"}
 		}},
 		{name: "too many args", want: "args", mutate: func(cfg *Config) { cfg.ACPProfiles[0].Args = make([]string, 129) }},
-		{name: "too many prompts", want: "AGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS", mutate: func(cfg *Config) { cfg.ACPMaxPrompts = 9 }},
+		{name: "too many prompts", want: "AGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS", mutate: func(cfg *Config) { cfg.ACPMaxPrompts = 11 }},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

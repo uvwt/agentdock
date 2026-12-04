@@ -1,7 +1,10 @@
 package desktopruntime
 
 import (
+	"bytes"
+	"context"
 	"os"
+	"strings"
 	"testing"
 
 	agentconfig "github.com/uvwt/agentdock/internal/config"
@@ -74,7 +77,18 @@ func TestValidateConfigUpdate(t *testing.T) {
 		t.Fatalf("valid never-expiring OAuth access token TTL rejected: %v", err)
 	}
 
+	// 0 表示未配置（继承环境变量或 Core 默认值 5），1 与 8 是合法边界。
+	for _, value := range []int{0, 1, 5, 8} {
+		request := valid
+		request.ACPMaxConcurrentPrompts = value
+		if err := validateConfigUpdate(request); err != nil {
+			t.Fatalf("ACP 最大并发 %d 应该合法: %v", value, err)
+		}
+	}
+
 	cases := []ConfigUpdateRequest{
+		{RuntimeRoot: "runtime", Port: 8765, LogLevel: "info", ACPMaxConcurrentPrompts: 11},
+		{RuntimeRoot: "runtime", Port: 8765, LogLevel: "info", ACPMaxConcurrentPrompts: -1},
 		{Port: 8765, LogLevel: "info"},
 		{RuntimeRoot: "runtime", Port: 0, LogLevel: "info"},
 		{RuntimeRoot: "runtime", Port: 8765, LogLevel: "verbose"},
@@ -91,5 +105,26 @@ func TestValidateConfigUpdate(t *testing.T) {
 		if err := validateConfigUpdate(request); err == nil {
 			t.Fatalf("invalid config accepted: %#v", request)
 		}
+	}
+}
+
+func TestRunConfigCommandRejectsOutOfRangeACPMaxConcurrentPrompts(t *testing.T) {
+	for _, value := range []string{"-1", "9", "11"} {
+		t.Run(value, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			err := RunConfigCommand(context.Background(), []string{
+				"update",
+				"--runtime-root", t.TempDir(),
+				"--port", "8765",
+				"--log-level", "info",
+				"--acp-max-concurrent-prompts", value,
+			}, &stdout, &stderr)
+			if err == nil {
+				t.Fatalf("越界参数 --acp-max-concurrent-prompts=%s 被接受", value)
+			}
+			if !strings.Contains(err.Error(), "1 到 8") {
+				t.Fatalf("错误信息应说明 1 到 8 范围，实际: %v", err)
+			}
+		})
 	}
 }

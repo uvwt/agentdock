@@ -137,6 +137,7 @@ func platformUpdateConfig(ctx context.Context, request ConfigUpdateRequest) erro
 		ACPEnabled:              request.ACPEnabled,
 		ACPProfiles:             acpProfiles,
 		ACPDefaultProfile:       acpDefaultProfile,
+		ACPMaxConcurrentPrompts: request.ACPMaxConcurrentPrompts,
 	}
 	data, err := json.MarshalIndent(settings, "", "  ")
 	if err != nil {

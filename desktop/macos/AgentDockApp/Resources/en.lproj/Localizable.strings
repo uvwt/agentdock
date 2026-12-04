@@ -506,6 +506,8 @@
 "Specified CDP" = "Specified CDP";
 "Temporary public address" = "Temporary public address";
 "Add custom Coding Agent" = "Add custom Coding Agent";
+"Maximum concurrent tasks: %d" = "Maximum concurrent tasks: %d";
+"Maximum concurrent tasks must be a whole number from 1 to 8." = "Maximum concurrent tasks must be a whole number from 1 to 8.";
 "Use NexusDock for the simplest connection experience. Advanced options are available when needed." = "Use NexusDock for the simplest connection experience. Advanced options are available when needed.";
 "Recommended connection" = "Recommended connection";
 "Connect this device to NexusDock." = "Connect this device to NexusDock.";

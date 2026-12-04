@@ -77,6 +77,8 @@ func TestMacOSNativeControlPanelCarriesAdvancedSettingsParity(t *testing.T) {
 		"Browser connection",
 		"Add custom Coding Agent",
 		"Default Coding Agent",
+		"Maximum concurrent tasks: %d",
+		"acpMaxConcurrentPromptsRange",
 		"Apply changes",
 		"L10n.text(\"Custom port\")",
 		"L10n.text(\"Service port\")",

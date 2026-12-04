@@ -1119,6 +1119,7 @@ private struct CapabilitiesView: View {
     @State private var acpEnabled = false
     @State private var profiles: [ACPProfileConfiguration] = []
     @State private var defaultProfile = ""
+    @State private var acpMaxConcurrentPrompts = ServiceConfiguration.defaultACPMaxConcurrentPrompts
     @State private var selectedMCPAppsMode: MCPAppsMode = .full
     @State private var customName = ""
     @State private var customCommand = ""
@@ -1208,6 +1209,13 @@ private struct CapabilitiesView: View {
                             }
                             .frame(width: 260, alignment: .leading)
                             .frame(maxWidth: .infinity, alignment: .leading)
+
+                            Stepper(
+                                L10n.format("Maximum concurrent tasks: %d", acpMaxConcurrentPrompts),
+                                value: $acpMaxConcurrentPrompts,
+                                in: ServiceConfiguration.acpMaxConcurrentPromptsRange
+                            )
+                            .frame(maxWidth: .infinity, alignment: .leading)
                         }
                         .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, 13)
@@ -1235,7 +1243,8 @@ private struct CapabilitiesView: View {
                         browserReuseExistingCDP: browserMode == 1,
                         acpEnabled: acpEnabled,
                         acpProfiles: profiles,
-                        acpDefaultProfile: defaultProfile
+                        acpDefaultProfile: defaultProfile,
+                        acpMaxConcurrentPrompts: acpMaxConcurrentPrompts
                     )
                     Task {
                         if await model.applySettings(settings) { loadConfiguration() }
@@ -1293,6 +1302,7 @@ private struct CapabilitiesView: View {
             ))
         }
         defaultProfile = configuration.acpDefaultProfile
+        acpMaxConcurrentPrompts = configuration.acpMaxConcurrentPrompts ?? ServiceConfiguration.defaultACPMaxConcurrentPrompts
         selectedMCPAppsMode = configuration.mcpAppsMode
         configurationInitialized = true
     }

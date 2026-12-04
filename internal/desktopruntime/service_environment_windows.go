@@ -58,6 +58,9 @@ type controlPanelSettings struct {
 	ACPEnabled              bool                     `json:"acp_enabled"`
 	ACPProfiles             []agentconfig.ACPProfile `json:"acp_profiles,omitempty"`
 	ACPDefaultProfile       string                   `json:"acp_default_profile,omitempty"`
+	// ACPMaxConcurrentPrompts 为 0 表示设置文件里没有该字段（旧版本升级或从未保存过）：
+	// 此时保留宿主机已有的环境变量，仍未设置则交给 Core 使用默认值。
+	ACPMaxConcurrentPrompts int `json:"acp_max_concurrent_prompts,omitempty"`
 }
 
 func platformPrepareCoreEnvironment(runtimeRoot string) error {
@@ -70,6 +73,8 @@ func platformPrepareCoreEnvironment(runtimeRoot string) error {
 		return err
 	}
 	inheritedOAuthAccessTokenTTL := strings.TrimSpace(os.Getenv("AGENTDOCK_OAUTH_ACCESS_TOKEN_TTL"))
+	// 与 OAuth TTL 一样，清理受管环境变量之前先记下宿主机显式设置的并发上限，避免被一并清掉。
+	inheritedACPMaxPrompts := strings.TrimSpace(os.Getenv("AGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS"))
 
 	for _, name := range managedCoreEnvironment {
 		if err := os.Unsetenv(name); err != nil {
@@ -159,6 +164,9 @@ func platformPrepareCoreEnvironment(runtimeRoot string) error {
 	if oauthAccessTokenTTL != "" {
 		managed["AGENTDOCK_OAUTH_ACCESS_TOKEN_TTL"] = oauthAccessTokenTTL
 	}
+	if acpMaxPrompts := effectiveACPMaxPrompts(settings.ACPMaxConcurrentPrompts, inheritedACPMaxPrompts); acpMaxPrompts != "" {
+		managed["AGENTDOCK_ACP_MAX_CONCURRENT_PROMPTS"] = acpMaxPrompts
+	}
 
 	for name, value := range managed {
 		if err := os.Setenv(name, value); err != nil {
@@ -211,6 +219,10 @@ func loadControlPanelSettings(runtimeRoot string, fallbackPort int) (controlPane
 		if err := agentconfig.ValidateOAuthAccessTokenTTL(settings.OAuthAccessTokenTTL); err != nil {
 			return controlPanelSettings{}, fmt.Errorf("OAuth Access Token 有效期无效: %w", err)
 		}
+	}
+	if settings.ACPMaxConcurrentPrompts != 0 && !agentconfig.ValidACPMaxPrompts(settings.ACPMaxConcurrentPrompts) {
+		return controlPanelSettings{}, fmt.Errorf("ACP 最大并发必须是 %d 到 %d 之间的整数: %d",
+			agentconfig.MinACPMaxPrompts, agentconfig.MaxACPMaxPrompts, settings.ACPMaxConcurrentPrompts)
 	}
 	if len(settings.ACPProfiles) == 0 {
 		// 旧 control-panel-settings.json 只在读取边界迁移一次；新文件只保存 Profiles。
@@ -266,6 +278,16 @@ func loadControlPanelSettings(runtimeRoot string, fallbackPort int) (controlPane
 func effectiveOAuthAccessTokenTTL(configured, inherited string) string {
 	if configured = strings.TrimSpace(configured); configured != "" {
 		return configured
+	}
+	return strings.TrimSpace(inherited)
+}
+
+// effectiveACPMaxPrompts 决定写入 Core 的 ACP 最大并发：
+// 控制面板保存过的值优先；否则保留宿主机显式设置的环境变量（非法值交给 Core 在启动时拒绝）；
+// 两者都没有时返回空串，由 Core 使用唯一的默认值，避免桌面端再复制一份默认值。
+func effectiveACPMaxPrompts(configured int, inherited string) string {
+	if configured != 0 {
+		return strconv.Itoa(configured)
 	}
 	return strings.TrimSpace(inherited)
 }

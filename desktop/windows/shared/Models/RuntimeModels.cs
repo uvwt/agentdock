@@ -130,6 +130,15 @@ public sealed class ControlPanelSettings
 
     [JsonPropertyName("acp_default_profile")]
     public string AcpDefaultProfile { get; set; } = "";
+
+    // 与 Core 的 ACP 最大并发取值保持一致（internal/config.DefaultACPMaxPrompts / MinACPMaxPrompts / MaxACPMaxPrompts）。
+    public const int DefaultAcpMaxConcurrentPrompts = 5;
+    public const int MinAcpMaxConcurrentPrompts = 1;
+    public const int MaxAcpMaxConcurrentPrompts = 8;
+
+    // 0 表示设置文件里还没有该字段（旧版本升级）：界面按默认值展示，用户保存后才会固化到设置文件。
+    [JsonPropertyName("acp_max_concurrent_prompts")]
+    public int AcpMaxConcurrentPrompts { get; set; }
 }
 
 

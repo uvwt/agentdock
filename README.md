@@ -118,13 +118,6 @@ See the [documentation](https://docs.nexusdock.co/agentdock/) for configuration 
 | `~/AgentDock` | Default working directory for relative file operations |
 | `~/.agentdock` | AgentDock state, configuration, sessions, and extension data |
 
-## Thanks to our sponsors
-
-| <div align="center"><strong>🏆&nbsp;Sponsors&nbsp;🏆</strong></div> | <div align="center"><strong>Description</strong></div> |
-| :------------- | :------ |
-| <a href="https://www.swiftproxy.net/?ref=agentdock"><img src="./docs/assets/sponsors/swiftproxy-logo.png" width="180" alt="Swiftproxy"></a> | <br>[**Swiftproxy**](https://www.swiftproxy.net/?ref=agentdock)<br>Offers rotating and static residential proxies with 90M+ IPs across 220+ locations. Supporting HTTP(S), SOCKS5, and sticky sessions, it provides flexible proxy solutions for AI agents, browser automation, and web data collection. Plans start at $0.7/GB. Use code <code>PROXY90</code> for 10% off. [Learn more →](https://www.swiftproxy.net/?ref=agentdock) |
-| <a href="https://www.ipwo.net/?ref=githubagentdock"><img src="./docs/assets/sponsors/ipwo-logo.png" width="180" alt="IPWO"></a> | <br>[**IPWO**](https://www.ipwo.net/?ref=githubagentdock)<br>Provides flexible network connectivity for AI agents and automated workflows. IPWO residential proxies cover 195+ countries and regions, offering rotating, static, and unlimited-bandwidth proxies with HTTP(S)/SOCKS5 support. Suitable for cross-region access testing, web automation, and compliant data collection, helping developers explore more use cases. Use code <code>0200</code> for 10% off. [Learn more →](https://www.ipwo.net/?ref=githubagentdock) |
-
 Want to support the project or showcase your brand? [Contact the maintainer](mailto:t80980@gmail.com).
 
 ## Support the project
@@ -134,10 +127,6 @@ Want to support the project or showcase your brand? [Contact the maintainer](mai
 | WeChat | Alipay | Buy Me a Coffee |
 | :---: | :---: | :---: |
 | <a href="./docs/assets/donation/wechat-qr.png"><img src="./docs/assets/donation/wechat-qr.png" alt="WeChat" width="140" height="140"></a> | <a href="./docs/assets/donation/alipay-qr.png"><img src="./docs/assets/donation/alipay-qr.png" alt="Alipay" width="140" height="140"></a> | <a href="https://buymeacoffee.com/uvwt"><img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy me a coffee" width="180"></a> |
-
-## Star History
-
-[![Star History Chart](https://api.star-history.com/svg?repos=uvwt/agentdock&type=Date)](https://star-history.com/#uvwt/agentdock&Date)
 
 ## Related links
 
