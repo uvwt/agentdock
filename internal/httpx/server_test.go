@@ -530,15 +530,40 @@ func TestBearerChallengeReferencesPathSpecificResourceMetadata(t *testing.T) {
 	recorder := httptest.NewRecorder()
 	request := newMCPRequest(http.MethodPost, "/mcp", nil)
 	setBearerChallenge(recorder, cfg, request, false)
-	want := `Bearer resource_metadata="https://agentdock.example.com/.well-known/oauth-protected-resource/mcp"`
+	want := `Bearer realm="OAuth", resource_metadata="https://agentdock.example.com/.well-known/oauth-protected-resource/mcp", scope="mcp"`
 	if got := recorder.Header().Get("WWW-Authenticate"); got != want {
 		t.Fatalf("WWW-Authenticate = %q, want %q", got, want)
 	}
 	recorder = httptest.NewRecorder()
 	setBearerChallenge(recorder, cfg, request, true)
-	want = `Bearer resource_metadata="https://agentdock.example.com/.well-known/oauth-protected-resource/mcp", error="invalid_token"`
+	want = `Bearer realm="OAuth", resource_metadata="https://agentdock.example.com/.well-known/oauth-protected-resource/mcp", scope="mcp", error="invalid_token"`
 	if got := recorder.Header().Get("WWW-Authenticate"); got != want {
 		t.Fatalf("invalid-token WWW-Authenticate = %q, want %q", got, want)
+	}
+}
+
+func TestMCPOAuthUnauthorizedKeepsExplicitBody(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.OAuthEnabled = true
+	cfg.OAuthServerURL = "https://agentdock.example.com"
+	runtime, err := app.NewRuntime(cfg)
+	if err != nil {
+		t.Fatalf("new runtime: %v", err)
+	}
+	t.Cleanup(func() { _ = runtime.Close() })
+	handler := mcpEndpointHandler(mcp.NewServer(runtime, cfg), cfg, auth.NewOAuthStore())
+
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, newMCPRequest(http.MethodPost, "/mcp", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"ping"}`)))
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want %d", recorder.Code, http.StatusUnauthorized)
+	}
+	if strings.TrimSpace(recorder.Body.String()) == "" || !strings.Contains(recorder.Body.String(), "unauthorized") {
+		t.Fatalf("body = %q, want explicit unauthorized text", recorder.Body.String())
+	}
+	want := `Bearer realm="OAuth", resource_metadata="https://agentdock.example.com/.well-known/oauth-protected-resource/mcp", scope="mcp"`
+	if got := recorder.Header().Get("WWW-Authenticate"); got != want {
+		t.Fatalf("WWW-Authenticate = %q, want %q", got, want)
 	}
 }
 

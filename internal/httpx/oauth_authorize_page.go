@@ -25,6 +25,7 @@ type authorizePageData struct {
 	CodeChallenge       string
 	CodeChallengeMethod string
 	Resource            string
+	Scope               string
 	State               string
 	Error               string
 	ClientName          string
@@ -77,6 +78,7 @@ func writeAuthorizeForm(w http.ResponseWriter, values url.Values, errorText, cli
 		CodeChallenge:       values.Get("code_challenge"),
 		CodeChallengeMethod: values.Get("code_challenge_method"),
 		Resource:            values.Get("resource"),
+		Scope:               values.Get("scope"),
 		State:               values.Get("state"),
 		Error:               message,
 		ClientName:          clientName,

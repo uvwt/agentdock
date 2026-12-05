@@ -15,16 +15,17 @@ func TestAuthorizePageEscapesOAuthValues(t *testing.T) {
 		"code_challenge":        {"challenge"},
 		"code_challenge_method": {"S256"},
 		"resource":              {"https://agentdock.example/mcp"},
+		"scope":                 {`mcp"><svg onload=alert(1)>`},
 		"state":                 {`state"><img src=x onerror=alert(1)>`},
 	}
 
 	response := httptest.NewRecorder()
 	writeAuthorizeForm(response, values, "", "Test Client")
 	body := response.Body.String()
-	if strings.Contains(body, "<script>alert(1)</script>") || strings.Contains(body, "<img src=x") {
+	if strings.Contains(body, "<script>alert(1)</script>") || strings.Contains(body, "<img src=x") || strings.Contains(body, "<svg onload=") {
 		t.Fatalf("authorization page rendered unescaped OAuth values: %s", body)
 	}
-	for _, escaped := range []string{"&lt;script&gt;alert(1)&lt;/script&gt;", "&lt;img src=x onerror=alert(1)&gt;"} {
+	for _, escaped := range []string{"&lt;script&gt;alert(1)&lt;/script&gt;", "&lt;svg onload=alert(1)&gt;", "&lt;img src=x onerror=alert(1)&gt;"} {
 		if !strings.Contains(body, escaped) {
 			t.Fatalf("authorization page does not contain escaped value %q", escaped)
 		}

@@ -60,6 +60,7 @@ func (s *OAuthStore) storeAuthorizationCode(raw string, info gooauth2.TokenInfo)
 		RedirectURI: strings.TrimSpace(info.GetRedirectURI()),
 		Challenge:   strings.TrimSpace(info.GetCodeChallenge()),
 		Resource:    resource,
+		Scope:       strings.TrimSpace(info.GetScope()),
 		GrantID:     strings.TrimSpace(info.GetUserID()),
 		ExpiresAt:   info.GetCodeCreateAt().Add(info.GetCodeExpiresIn()),
 	}
@@ -149,6 +150,10 @@ func (s *OAuthStore) storeGrantTokens(info gooauth2.TokenInfo) error {
 			logOAuthGrantWarn("OAuth grant token store rejected", "resource_mismatch", previous, generation, now)
 			return oautherrors.ErrInvalidGrant
 		}
+		if previous.Scope != "" && previous.Scope != strings.TrimSpace(info.GetScope()) {
+			logOAuthGrantWarn("OAuth grant token store rejected", "scope_mismatch", previous, generation, now)
+			return oautherrors.ErrInvalidScope
+		}
 		if refresh != "" {
 			sourceGen, graceAlreadyLogged := refreshSourceMetaFromTokenInfo(info)
 			switch {
@@ -222,6 +227,7 @@ func (s *OAuthStore) storeGrantTokens(info gooauth2.TokenInfo) error {
 	grant := OAuthGrant{
 		ClientID:           clientID,
 		Resource:           resource,
+		Scope:              strings.TrimSpace(info.GetScope()),
 		AccessTokenHash:    hashOAuthToken(access),
 		AccessIssuedAt:     accessIssuedAt.Unix(),
 		AccessExpiresAt:    accessExpiresAt,
@@ -613,6 +619,7 @@ func tokenInfoForCode(raw string, code OAuthCode) gooauth2.TokenInfo {
 	info.SetCodeExpiresIn(5 * time.Minute)
 	info.SetCodeChallenge(code.Challenge)
 	info.SetCodeChallengeMethod(gooauth2.CodeChallengeS256)
+	info.SetScope(code.Scope)
 	info.SetExtension(url.Values{oauthResourceExtension: []string{code.Resource}})
 	return info
 }
@@ -623,6 +630,7 @@ func tokenInfoForGrant(grantID string, grant OAuthGrant, access, refresh string,
 	info.SetUserID(grantID)
 	info.SetAccess(access)
 	info.SetRefresh(refresh)
+	info.SetScope(grant.Scope)
 	info.SetExtension(url.Values{oauthResourceExtension: []string{grant.Resource}})
 
 	accessIssuedAt := time.Unix(grant.AccessIssuedAt, 0)
@@ -678,6 +686,7 @@ func tokenInfoForGraceAccess(grantID string, grant OAuthGrant, access string, no
 	info.SetClientID(grant.ClientID)
 	info.SetUserID(grantID)
 	info.SetAccess(access)
+	info.SetScope(grant.Scope)
 	info.SetExtension(url.Values{oauthResourceExtension: []string{grant.Resource}})
 	info.SetAccessCreateAt(time.Unix(now, 0))
 	info.SetAccessExpiresIn(oauthFrameworkTTL(grant.PreviousAccessGraceUntil - now))
