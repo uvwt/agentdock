@@ -1,6 +1,6 @@
 module github.com/uvwt/agentdock
 
-go 1.26.5
+go 1.26.11
 
 require (
 	github.com/UserExistsError/conpty v0.1.4
