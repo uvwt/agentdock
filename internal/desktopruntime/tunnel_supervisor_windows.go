@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -157,6 +158,8 @@ func signalTunnelSupervisorStop(runtimeRoot string) error {
 }
 
 func waitTunnelSupervisorStopped(ctx context.Context, runtimeRoot string, timeout time.Duration) error {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	name, err := windows.UTF16PtrFromString(tunnelSupervisorObjectName("mutex", runtimeRoot))
 	if err != nil {
 		return err
@@ -201,6 +204,8 @@ func activeTunnelSupervisorPIDForRuntime(runtimeRoot string, manifest Manifest) 
 }
 
 func activeTunnelSupervisorPID(runtimeRoot, binaryPath string, otherBinaryPaths ...string) (uint32, error) {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	name, err := windows.UTF16PtrFromString(tunnelSupervisorObjectName("mutex", runtimeRoot))
 	if err != nil {
 		return 0, err

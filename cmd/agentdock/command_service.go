@@ -48,6 +48,13 @@ func runServiceCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 			return err
 		}
 		startupdiag.Log(startupLogger, "core", "prepare_core_environment", prepareStartedAt, slog.String("result", "ok"))
+		watchCtx, stopWatch := context.WithCancel(ctx)
+		watchDone := make(chan struct{})
+		go func() {
+			defer close(watchDone)
+			desktopruntime.WatchNamedTunnel(watchCtx, *runtimeRoot, startupLogger)
+		}()
+		defer func() { stopWatch(); <-watchDone }()
 		err = runServer(ctx, nil, stderr)
 		if err != nil && logOutput != nil {
 			fmt.Fprintf(stderr, "agentdock: %v\n", err)
