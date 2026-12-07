@@ -309,7 +309,10 @@ function Assert-NamedRuntime {
     if (-not $tunnelStatus.startup_enabled) {
         throw 'Core did not report automatic recovery for the running Named Tunnel.'
     }
-    $tunnelStartupCommand = Get-ItemPropertyValue -LiteralPath $runKey -Name $cloudflaredStartupName -ErrorAction SilentlyContinue
+    $startupKey = Get-Item -LiteralPath $runKey -ErrorAction SilentlyContinue
+    $tunnelStartupCommand = if ($null -ne $startupKey) {
+        $startupKey.GetValue($cloudflaredStartupName)
+    }
     if ($null -ne $tunnelStartupCommand -and $tunnelStartupCommand.Contains($runtimeDir)) {
         throw 'A Core-managed Named Tunnel must not register a separate login command.'
     }
