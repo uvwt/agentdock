@@ -178,6 +178,30 @@ func removeRunValue(name string) error {
 	return nil
 }
 
+// A second runtime root can share the default name, so retire only our entry.
+func removeRunValueIfMatches(name, command string) error {
+	key, err := registry.OpenKey(registry.CURRENT_USER, windowsRunKey, registry.QUERY_VALUE|registry.SET_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	value, _, err := key.GetStringValue(name)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil
+	}
+	if err != nil || !strings.EqualFold(value, command) {
+		return err
+	}
+	err = key.DeleteValue(name)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
 func runValuePresent(name string) (bool, error) {
 	key, err := registry.OpenKey(registry.CURRENT_USER, windowsRunKey, registry.QUERY_VALUE)
 	if errors.Is(err, registry.ErrNotExist) {

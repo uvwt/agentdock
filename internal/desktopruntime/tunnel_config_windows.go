@@ -8,9 +8,16 @@ import (
 	"fmt"
 	"os"
 	"strings"
+
+	"github.com/uvwt/agentdock/internal/fs/processlock"
 )
 
 func platformConfigureTunnel(ctx context.Context, request TunnelConfigureRequest) error {
+	lease, err := processlock.Acquire(ctx, tunnelOperationLockPath(request.RuntimeRoot))
+	if err != nil {
+		return err
+	}
+	defer lease.Release()
 	runtime, err := loadTunnelRuntime(ctx, request.RuntimeRoot)
 	if err != nil {
 		return err
@@ -72,6 +79,11 @@ func platformConfigureTunnel(ctx context.Context, request TunnelConfigureRequest
 	}
 	switch request.Mode {
 	case "none":
+		if runtime.mode == "named" {
+			if err := setTunnelAutostart(runtime, false); err != nil {
+				return err
+			}
+		}
 		if err := writeRuntimeText(runtime.files.mode, "none"); err != nil {
 			return err
 		}
@@ -81,7 +93,8 @@ func platformConfigureTunnel(ctx context.Context, request TunnelConfigureRequest
 		if err := runtime.updateManifest("none", ""); err != nil {
 			return err
 		}
-		if err := platformSetTunnelAutostart(ctx, runtime.root, false); err != nil {
+		runtime.mode = "none"
+		if err := setTunnelAutostart(runtime, false); err != nil {
 			return err
 		}
 		return platformServiceAction(ctx, runtime.root, "restart")
@@ -95,13 +108,13 @@ func platformConfigureTunnel(ctx context.Context, request TunnelConfigureRequest
 		if err := runtime.updateManifest("none", ""); err != nil {
 			return err
 		}
-		if err := platformSetTunnelAutostart(ctx, runtime.root, true); err != nil {
+		runtime.mode = "quick"
+		if err := setTunnelAutostart(runtime, true); err != nil {
 			return err
 		}
 		if err := platformServiceAction(ctx, runtime.root, "restart"); err != nil {
 			return err
 		}
-		runtime.mode = "quick"
 		return startTunnel(ctx, runtime)
 	case "named":
 		if err := writeRuntimeText(runtime.files.namedServerURL, namedServerURL); err != nil {
@@ -119,13 +132,13 @@ func platformConfigureTunnel(ctx context.Context, request TunnelConfigureRequest
 		if err := runtime.updateManifest("named", namedServerURL); err != nil {
 			return err
 		}
-		if err := platformSetTunnelAutostart(ctx, runtime.root, true); err != nil {
+		runtime.mode = "named"
+		if err := setTunnelAutostart(runtime, true); err != nil {
 			return err
 		}
 		if err := platformServiceAction(ctx, runtime.root, "restart"); err != nil {
 			return err
 		}
-		runtime.mode = "named"
 		return startTunnel(ctx, runtime)
 	default:
 		return fmt.Errorf("不支持的公网模式：%s", request.Mode)

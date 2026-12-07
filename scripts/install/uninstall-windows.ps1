@@ -311,6 +311,8 @@ foreach ($name in @(
     'named-server-url.txt',
     'control-panel-settings.json',
     'cloudflared-mode.txt',
+    'named-tunnel-intent.txt',
+    'tunnel-operation.lock',
     'cloudflared-token.dpapi',
     'cloudflared.out.log',
     'cloudflared.err.log',
