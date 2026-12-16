@@ -68,8 +68,8 @@ if [ -n "${TEST_ENGINE_LOG:-}" ]; then
 fi
 
 if [ "${1:-}" = nexus ] && [ "${2:-}" = status ]; then
-  if [ -f "${AGENTDOCK_HOME:-}/nexus/endpoint" ]; then
-    endpoint="$(cat "${AGENTDOCK_HOME}/nexus/endpoint")"
+  if [ -f "${AGENTDOCK_HOME:-}/nexus/device.json" ]; then
+    endpoint="$(cat "${AGENTDOCK_HOME}/nexus/device.json")"
     printf '{"paired":true,"endpoint":"%s","device_token_stored":true}\n' "$endpoint"
   else
     printf '%s\n' '{"paired":false,"device_token_stored":false}'
@@ -87,7 +87,7 @@ if [ "${1:-}" = nexus ] && [ "${2:-}" = pair ]; then
     esac
   done
   mkdir -p "${AGENTDOCK_HOME:?}/nexus"
-  printf '%s\n' "$endpoint" >"${AGENTDOCK_HOME}/nexus/endpoint"
+  printf '%s\n' "$endpoint" >"${AGENTDOCK_HOME}/nexus/device.json"
   printf '%s\n' 'legacy-pair-success-output'
   exit 0
 fi
@@ -119,6 +119,8 @@ for arg in "$@"; do
   esac
 done
 if [ "${1:-}" = install ] && [ -n "$install_root" ] && [ -n "$runtime_root" ]; then
+  [ "${TEST_FAIL_ENGINE:-false}" != true ] || exit 1
+  if [ -z "$tunnel_mode" ] && [ -f "$runtime_root/cloudflared.env" ]; then exit 0; fi
   mkdir -p "$install_root/bin" "$runtime_root"
   stable="$install_root/bin/agentdock"
   if [ "$0" != "$stable" ]; then cp "$0" "$stable"; fi
@@ -295,6 +297,7 @@ if PATH="$FAKE_BIN:$PATH" \
   TEST_UNAME_S=Linux TEST_UNAME_M=x86_64 \
   TEST_ENGINE_LOG="$LINUX_ROOT/should-not-run.log" \
   AGENTDOCK_NO_SUDO=true AGENTDOCK_SERVICE_MANAGER=none \
+  AGENTDOCK_CLI_LINK_PATH="$LINUX_ROOT/bad-bin/agentdock" \
   AGENTDOCK_SOURCE_DIR="$LINUX_ROOT/bad-install" \
   AGENTDOCK_ENV_FILE="$LINUX_ROOT/bad-runtime/agentdock.env" \
   AGENTDOCK_DATA_DIR="$LINUX_ROOT/bad-data" \
@@ -408,5 +411,61 @@ assert_arg --purge-config "$MAC_ROOT/engine.log"
 assert_no_arg --purge-data "$MAC_ROOT/engine.log"
 assert_arg "$ISO_STATE" "$MAC_ROOT/engine.log"
 assert_arg "$ISO_WORK" "$MAC_ROOT/engine.log"
+
+# Exercise the completed installation without touching host paths or services.
+(
+  cd "$LINUX_NEXUS"
+  export PATH="$FAKE_BIN:$PATH" TEST_UNAME_S=Linux TEST_ENGINE_LOG="$PWD/events"
+  export AGENTDOCK_NO_SUDO=true AGENTDOCK_SERVICE_MANAGER=none
+  export AGENTDOCK_SOURCE_DIR="$PWD/install" AGENTDOCK_ENV_FILE="$PWD/runtime/agentdock.env"
+  export AGENTDOCK_DATA_DIR="$PWD/data" AGENTDOCK_CLI_LINK_PATH="$PWD/bin/agentdock"
+  export AGENTDOCK_INSTALLER_BASE_URL="file://$RELEASE_DIR" AGENTDOCK_NONINTERACTIVE=false
+  export AGENTDOCK_TTY_OUT="$PWD/menu"
+  unset AGENTDOCK_NEXUS_MODE AGENTDOCK_NEXUS_ENDPOINT AGENTDOCK_NEXUS_PAIR_CODE AGENTDOCK_TUNNEL_MODE AGENTDOCK_SERVER_URL AGENTDOCK_CLOUDFLARE_TUNNEL_TOKEN
+  identity=data/.agentdock/nexus/device.json
+  stage=runtime/.installer-onboarding
+  sh "$ENTRY" --help | grep -q -- --reconfigure || fail 'missing help'
+  for conflict in --uninstall --purge-config --purge-data; do
+    if sh "$ENTRY" "$conflict" --reconfigure 2>error; then fail "$conflict accepted"; fi
+    grep -q -- '--reconfigure 不能' error || fail 'missing conflict diagnostic'
+  done
+  sh "$ENTRY" </dev/null 2>error
+  assert_no_arg pair events
+  if grep -q '选择' menu; then fail 'upgrade prompted'; fi
+  printf 'AGENTDOCK_TUNNEL_MODE=quick\n' >runtime/cloudflared.env
+  printf '2\nhttps://new.example\nnew-code\n1\n' | sh "$ENTRY" --reconfigure 2>error
+  grep -q 'NexusDock 远程连接' menu || fail 'missing Nexus menu'
+  grep -q 'Cloudflare Tunnel：' menu || fail 'missing tunnel menu'
+  grep -q '新的配对码' error || fail 'missing identity warning'
+  grep -qx https://new.example "$identity" || fail 'identity not replaced'
+  assert_arg --repair events
+  [ ! -e runtime/cloudflared.env ] || fail 'quick not disabled'
+  if printf '3\n' | sh "$ENTRY" --reconfigure 2>error; then fail 'unexpected EOF accepted'; fi
+  grep -qx reconfigure-tunnel "$stage" || fail 'stage not saved'
+  export AGENTDOCK_NONINTERACTIVE=true
+  printf 'fake-code\n' >code
+  printf 'fake-token\n' >token
+  if TEST_FAIL_ENGINE=true sh "$ENTRY" --reconfigure --nexus official --nexus-pair-code-file code --tunnel none </dev/null 2>error; then fail 'repair unexpectedly succeeded'; fi
+  grep -qx https://new.example "$identity" || fail 'identity rollback failed'
+  sh "$ENTRY" --reconfigure --tunnel named --server-url https://fixed.example --tunnel-token-file token </dev/null 2>error
+  assert_arg https://fixed.example events
+  assert_arg --token-file events
+  [ ! -e "$stage" ] || fail 'stage not cleared'
+  # Simulate a killed process after pairing but before repair.
+  previous=data/.agentdock/nexus/.installer-previous
+  mkdir "$previous"
+  mv "$identity" "$previous/device.json"
+  echo https://interrupted.example >"$identity"
+  echo reconfigure-tunnel >"$stage"
+  : >events
+  sh "$ENTRY" --reconfigure </dev/null 2>error
+  grep -qx https://new.example "$identity" || fail 'interrupted identity not restored'
+  [ ! -e "$previous" ] || fail 'identity backup leaked'
+  assert_no_arg pair events
+  assert_no_arg --tunnel-mode events
+  if grep -q '选择' menu; then fail 'non-interactive prompted'; fi
+  grep -q '=named' runtime/cloudflared.env || fail 'lost existing tunnel'
+  printf '%s\n' 'reconfigure entry tests passed'
+)
 
 printf '%s\n' 'unified installer entry tests passed'

@@ -15,6 +15,8 @@ TMP_ROOT=""
 TTY_IN="${AGENTDOCK_TTY_IN:-/dev/tty}"
 TTY_OUT="${AGENTDOCK_TTY_OUT:-/dev/tty}"
 NONINTERACTIVE="${AGENTDOCK_NONINTERACTIVE:-false}"
+RECONFIGURE=false
+IDENTITY_BACKUP=""
 UNINSTALL=false
 PURGE_CONFIG=false
 PURGE_DATA=false
@@ -38,11 +40,13 @@ INSTALLER_DEFAULT_DIR_EXPLICIT=false
 [ -n "$INSTALLER_DEFAULT_DIR" ] && INSTALLER_DEFAULT_DIR_EXPLICIT=true
 
 cleanup() {
+  if [ -n "${IDENTITY_BACKUP:-}" ]; then finish_identity rollback; fi
   if [ -n "$TMP_ROOT" ] && [ -d "$TMP_ROOT" ]; then
     rm -rf "$TMP_ROOT"
   fi
 }
-trap cleanup EXIT HUP INT TERM
+trap cleanup EXIT
+trap 'exit 1' HUP INT TERM
 
 is_true() {
   case "${1:-false}" in
@@ -54,7 +58,7 @@ is_true() {
 log() { printf '==> %s\n' "$*" >&2; }
 die() { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
 
-if ! ( : <"$TTY_IN" ) 2>/dev/null; then
+if ! is_true "$NONINTERACTIVE" && ! ( : <"$TTY_IN" ) 2>/dev/null; then
   TTY_IN="/dev/stdin"
 fi
 if ! ( : >"$TTY_OUT" ) 2>/dev/null; then
@@ -67,6 +71,7 @@ AgentDock Unix 安装与维护入口。
 
 用法：
   sh install.sh
+  sh install.sh --reconfigure  # 已安装：重新询问 NexusDock 与 Cloudflare Tunnel，保留用户数据
   sh install.sh --nexus official|self-hosted|none [--nexus-endpoint URL] [--nexus-pair-code-file FILE]
   sh install.sh --tunnel none|quick|named [--server-url URL] [--tunnel-token-file FILE]
   sh install.sh --register-service [--no-start]
@@ -74,6 +79,7 @@ AgentDock Unix 安装与维护入口。
   sh install.sh --agentdock-home DIR --agentdock-default-dir DIR
 
 说明：
+  重新配对需新配对码，会替换节点身份。AGENTDOCK_NONINTERACTIVE=true 时未指定项沿用当前配置。
   Linux 默认安装 systemd/OpenRC 服务；macOS CLI 默认只安装运行时，使用
   --register-service 才注册 LaunchAgent。图形版 macOS 用户优先使用 DMG。
 USAGE
@@ -183,11 +189,19 @@ require_safe_app_path() {
   printf '%s' "$normalized"
 }
 
+installer_sudo() {
+  if is_true "$NONINTERACTIVE"; then
+    sudo -n "$@"
+  else
+    sudo "$@"
+  fi
+}
+
 run_root() {
   if is_true "${AGENTDOCK_NO_SUDO:-false}" || [ "$(id -u)" -eq 0 ]; then
     "$@"
   elif command -v sudo >/dev/null 2>&1; then
-    sudo "$@"
+    installer_sudo "$@"
   else
     die "需要 root 权限，请安装 sudo 或使用 root 运行。"
   fi
@@ -197,7 +211,7 @@ run_engine_root() {
   if is_true "${AGENTDOCK_NO_SUDO:-false}" || [ "$(id -u)" -eq 0 ]; then
     "$@"
   elif command -v sudo >/dev/null 2>&1; then
-    sudo --preserve-env=AGENTDOCK_AUTH_TOKEN,AGENTDOCK_CLOUDFLARE_TUNNEL_TOKEN,AGENTDOCK_OAUTH_PASSWORD,AGENTDOCK_OAUTH_TOKEN_SECRET "$@"
+    installer_sudo --preserve-env=AGENTDOCK_AUTH_TOKEN,AGENTDOCK_CLOUDFLARE_TUNNEL_TOKEN,AGENTDOCK_OAUTH_PASSWORD,AGENTDOCK_OAUTH_TOKEN_SECRET "$@"
   else
     die "需要 root 权限，请安装 sudo 或使用 root 运行。"
   fi
@@ -208,7 +222,9 @@ prompt_choice() {
   default_value="$2"
   answer=""
   printf '%s [%s]: ' "$label" "$default_value" >>"$TTY_OUT"
-  IFS= read -r answer <"$TTY_IN" || true
+  IFS= read -r answer <"$TTY_IN" || {
+    [ "$RECONFIGURE" != true ] || die "输入中断，请重跑 --reconfigure。"
+  }
   printf '%s' "${answer:-$default_value}"
 }
 
@@ -221,7 +237,9 @@ prompt_value() {
   else
     printf '%s: ' "$label" >>"$TTY_OUT"
   fi
-  IFS= read -r answer <"$TTY_IN" || true
+  IFS= read -r answer <"$TTY_IN" || {
+    [ "$RECONFIGURE" != true ] || die "输入中断，请重跑 --reconfigure。"
+  }
   printf '%s' "${answer:-$default_value}"
 }
 
@@ -314,7 +332,7 @@ Cloudflare Tunnel：
 2) 临时公网地址（Quick Tunnel）
 3) 固定公网地址（Named Tunnel）
 CHOICE
-  choice="$(prompt_choice '选择' 1)"
+  choice="$(prompt_choice '选择' "${1:-1}")"
   case "$choice" in
     1|none) TUNNEL_MODE=none ;;
     2|quick) TUNNEL_MODE=quick ;;
@@ -366,47 +384,29 @@ restart_core_after_pair() {
   log "AgentDock 已自动重启并应用 Nexus 配置。"
 }
 
+# 备份和恢复也必须以服务账号执行，不能让 root 跟随用户目录里的链接。
+as_core_user() {
+  if [ "$PLATFORM" = darwin ] || [ "$SERVICE_MANAGER" = none ]; then
+    "$@"
+  elif command -v runuser >/dev/null 2>&1; then
+    run_root runuser -u "$SERVICE_USER" -- "$@"
+  elif command -v setpriv >/dev/null 2>&1; then
+    run_root setpriv --reuid "$(id -u "$SERVICE_USER")" --regid "$(id -g "$SERVICE_USER")" --init-groups "$@"
+  elif command -v sudo >/dev/null 2>&1; then
+    installer_sudo -u "$SERVICE_USER" -- "$@"
+  else
+    die "无法以 $SERVICE_USER 身份操作 Nexus 身份。"
+  fi
+}
+
 pair_nexus_once() {
   pair_output="$TMP_ROOT/nexus-pair-output.log"
-  : >"$pair_output"
   pair_status=0
-
-  case "$PLATFORM" in
-    linux)
-      if [ "$SERVICE_MANAGER" = none ]; then
-        pair_command="current"
-      elif command -v runuser >/dev/null 2>&1; then
-        pair_command="runuser"
-      elif command -v setpriv >/dev/null 2>&1; then
-        pair_command="setpriv"
-      elif command -v sudo >/dev/null 2>&1; then
-        pair_command="sudo"
-      else
-        die "缺少 runuser/setpriv/sudo，无法安全地以 $SERVICE_USER 身份写入 Nexus identity。"
-      fi
-      case "$pair_command" in
-        current)
-          env HOME="$AGENTDOCK_HOME_DIR" AGENTDOCK_HOME="$AGENTDOCK_HOME_DIR" "$STABLE_BINARY" nexus pair --endpoint "$NEXUS_ENDPOINT" --code "$NEXUS_PAIR_CODE" --no-restart >"$pair_output" 2>&1 || pair_status=$?
-          ;;
-        runuser)
-          run_root runuser -u "$SERVICE_USER" -- env HOME="$AGENTDOCK_HOME_DIR" AGENTDOCK_HOME="$AGENTDOCK_HOME_DIR" "$STABLE_BINARY" nexus pair --endpoint "$NEXUS_ENDPOINT" --code "$NEXUS_PAIR_CODE" --no-restart >"$pair_output" 2>&1 || pair_status=$?
-          ;;
-        setpriv)
-          service_uid="$(id -u "$SERVICE_USER")"
-          service_gid="$(id -g "$SERVICE_USER")"
-          run_root setpriv --reuid "$service_uid" --regid "$service_gid" --init-groups env HOME="$AGENTDOCK_HOME_DIR" AGENTDOCK_HOME="$AGENTDOCK_HOME_DIR" "$STABLE_BINARY" nexus pair --endpoint "$NEXUS_ENDPOINT" --code "$NEXUS_PAIR_CODE" --no-restart >"$pair_output" 2>&1 || pair_status=$?
-          ;;
-        sudo)
-          {
-            sudo -u "$SERVICE_USER" env HOME="$AGENTDOCK_HOME_DIR" AGENTDOCK_HOME="$AGENTDOCK_HOME_DIR" "$STABLE_BINARY" nexus pair --endpoint "$NEXUS_ENDPOINT" --code "$NEXUS_PAIR_CODE" --no-restart
-          } >"$pair_output" 2>&1 || pair_status=$?
-          ;;
-      esac
-      ;;
-    darwin)
-      env AGENTDOCK_HOME="$AGENTDOCK_HOME_DIR" "$STABLE_BINARY" nexus pair --endpoint "$NEXUS_ENDPOINT" --code "$NEXUS_PAIR_CODE" --no-restart >"$pair_output" 2>&1 || pair_status=$?
-      ;;
-  esac
+  pair_home="$AGENTDOCK_HOME_DIR"
+  [ "$PLATFORM" != darwin ] || pair_home="$HOME"
+  as_core_user env HOME="$pair_home" AGENTDOCK_HOME="$AGENTDOCK_HOME_DIR" \
+    "$STABLE_BINARY" nexus pair --endpoint "$NEXUS_ENDPOINT" --code "$NEXUS_PAIR_CODE" --no-restart \
+    >"$pair_output" 2>&1 || pair_status=$?
 
   if [ "$pair_status" -ne 0 ]; then
     cat "$pair_output" >>"$TTY_OUT"
@@ -416,13 +416,15 @@ pair_nexus_once() {
   # Installer 自己会在配对后应用新配置并重启 Core，成功输出无需重复展示。
   rm -f "$pair_output"
 
+  # 重配由最后的 repair 统一重启和检查健康。
+  [ -z "${IDENTITY_BACKUP:-}" ] || return 0
   if ! restart_core_after_pair; then
     log "Nexus 已配对，但 Core 自动重启失败；下次启动时会加载新的 Nexus 身份。"
   fi
   return 0
 }
 
-configure_nexus() {
+prepare_nexus() {
   if [ -z "$NEXUS_MODE" ]; then
     if is_true "$NONINTERACTIVE"; then
       NEXUS_MODE=none
@@ -431,12 +433,18 @@ configure_nexus() {
     fi
   fi
 
+  if [ "$RECONFIGURE" = true ] && [ "$NEXUS_MODE" != none ]; then
+    log "需要新的配对码：节点将在 NexusDock 重新配对，替换本地节点身份。"
+  fi
   case "$NEXUS_MODE" in
     none)
       NEXUS_ENDPOINT=""
       return
       ;;
     official)
+      if [ "$RECONFIGURE" = true ] && [ -n "$NEXUS_ENDPOINT" ] && [ "$NEXUS_ENDPOINT" != "$OFFICIAL_NEXUS_ENDPOINT" ]; then
+        die "自定义 --nexus-endpoint 请使用 --nexus self-hosted。"
+      fi
       NEXUS_ENDPOINT="$OFFICIAL_NEXUS_ENDPOINT"
       ;;
     self-hosted)
@@ -459,6 +467,12 @@ configure_nexus() {
     NEXUS_PAIR_CODE="$(prompt_value '配对码')"
   fi
 
+  if [ "$RECONFIGURE" = true ] && [ -z "$NEXUS_PAIR_CODE" ]; then die "配对码不能为空。"; fi
+}
+
+configure_nexus() {
+  prepare_nexus
+  [ "$NEXUS_MODE" != none ] || return 0
   while ! pair_nexus_once; do
     if is_true "$NONINTERACTIVE"; then
       die "Nexus 配对失败。"
@@ -611,6 +625,7 @@ wait_quick_tunnel_url() {
     if [ $((attempts % 5)) -eq 0 ] && [ "$attempts" -lt "$max_attempts" ]; then
       log "等待 Cloudflare 分配公网地址... ${attempts}s/${max_attempts}s"
     fi
+    if is_true "$NONINTERACTIVE" && [ "$RECONFIGURE" = true ]; then return 1; fi
     sleep 1
   done
   log "Quick Tunnel 已启动，但 60 秒内尚未获取到公网地址。"
@@ -641,6 +656,7 @@ remove_linux_cli_link() {
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
+    --reconfigure) RECONFIGURE=true; shift ;;
     --uninstall) UNINSTALL=true; shift ;;
     --purge-config) PURGE_CONFIG=true; shift ;;
     --purge-data) PURGE_CONFIG=true; PURGE_DATA=true; shift ;;
@@ -683,6 +699,10 @@ while [ "$#" -gt 0 ]; do
     *) die "未知参数：$1" ;;
   esac
 done
+
+if [ "$RECONFIGURE" = true ] && { [ "$UNINSTALL" = true ] || [ "$PURGE_CONFIG" = true ]; }; then
+  die "--reconfigure 不能与 --uninstall、--purge-config 或 --purge-data 同时使用。"
+fi
 
 if { [ "$PURGE_CONFIG" = true ] || [ "$PURGE_DATA" = true ]; } && [ "$UNINSTALL" != true ]; then
   die "--purge-config/--purge-data 必须与 --uninstall 一起使用。"
@@ -915,7 +935,7 @@ read_onboarding_stage() {
     stage="$(sed -n '1p' "$ONBOARDING_STATE_FILE" 2>/dev/null || true)"
   fi
   case "$stage" in
-    core|nexus|tunnel) printf '%s' "$stage" ;;
+    core|nexus|tunnel|reconfigure-nexus|reconfigure-tunnel) printf '%s' "$stage" ;;
     '') ;;
     *) die "安装恢复状态无效：$stage" ;;
   esac
@@ -955,14 +975,111 @@ case "$TUNNEL_MODE" in
   *) die "Tunnel 模式必须是 none、quick 或 named。" ;;
 esac
 
+# Nexus CLI 在 Engine 事务外保存身份。repair 失败时恢复本地身份，
+# 远端已消费的一次性配对码无法回滚，重试需换新码。
+finish_identity() {
+  saved_dir="$IDENTITY_BACKUP"
+  IDENTITY_BACKUP=""
+  [ -n "$saved_dir" ] || return 0
+  if [ "$1" = rollback ]; then
+    if as_core_user test -f "$saved_dir/device.json"; then
+      as_core_user mv -f "$saved_dir/device.json" "$identity_file" || die "恢复 Nexus 身份失败：$saved_dir"
+    elif as_core_user test -f "$saved_dir/unpaired"; then
+      as_core_user rm -f "$identity_file" || die "恢复未配对状态失败。"
+    fi
+  fi
+  as_core_user rm -f "$saved_dir/device.json" "$saved_dir/unpaired" "$saved_dir/pending"
+  as_core_user rmdir "$saved_dir"
+}
+
+reconfigure_runtime() {
+  identity_file="$AGENTDOCK_HOME_DIR/nexus/device.json"
+  backup="$AGENTDOCK_HOME_DIR/nexus/.installer-previous"
+  # 进程被强制终止时 EXIT 不会执行；只恢复有明确重配标记的快照。
+  if [ "$resume_reconfigure" = true ] && as_core_user test -d "$backup"; then
+    if as_core_user test -L "$backup"; then die "Nexus 恢复目录不能是符号链接。"; fi
+    IDENTITY_BACKUP="$backup"
+    finish_identity rollback
+  fi
+  current_mode="$(read_tunnel_mode)"
+  if [ -z "$NEXUS_MODE" ]; then
+    if [ -n "$NEXUS_ENDPOINT" ]; then
+      NEXUS_MODE=self-hosted
+    elif [ -n "$NEXUS_PAIR_CODE_FILE$NEXUS_PAIR_CODE" ]; then
+      NEXUS_ENDPOINT="$(read_nexus_endpoint)"
+      NEXUS_MODE=self-hosted
+      [ -n "$NEXUS_ENDPOINT" ] || NEXUS_MODE=official
+    elif is_true "$NONINTERACTIVE"; then
+      NEXUS_MODE=keep
+    fi
+  fi
+  if [ "$NEXUS_MODE" = self-hosted ] && [ -z "$NEXUS_ENDPOINT" ] && is_true "$NONINTERACTIVE"; then
+    NEXUS_ENDPOINT="$(read_nexus_endpoint)"
+  fi
+  if [ "$NEXUS_MODE" != keep ]; then prepare_nexus; fi
+  case "$NEXUS_MODE" in
+    keep|none) log "跳过重新配对，保留现有 Nexus 身份。" ;;
+  esac
+  write_onboarding_stage reconfigure-tunnel
+  if [ -z "$TUNNEL_MODE" ]; then
+    if [ -n "$SERVER_URL$TUNNEL_TOKEN_FILE${AGENTDOCK_CLOUDFLARE_TUNNEL_TOKEN:-}" ]; then
+      TUNNEL_MODE=named
+    elif ! is_true "$NONINTERACTIVE"; then
+      choose_tunnel_mode "$current_mode"
+    fi
+  fi
+  rotate=false
+  case "$TUNNEL_MODE" in
+    named)
+      if [ "$current_mode" != named ] || ! is_true "$NONINTERACTIVE"; then prepare_named_tunnel; fi
+      case "$SERVER_URL" in ''|https://*) ;; *) die "Named Tunnel 公网地址必须使用 HTTPS。" ;; esac
+      if [ -n "$TUNNEL_TOKEN_FILE" ]; then
+        if [ ! -f "$TUNNEL_TOKEN_FILE" ] || [ ! -s "$TUNNEL_TOKEN_FILE" ]; then die "Tunnel Token 文件不存在或为空。"; fi
+      fi
+      ;;
+    quick|none|'') [ -z "$SERVER_URL$TUNNEL_TOKEN_FILE" ] || die "公网地址和 Token 文件仅适用于 named。" ;;
+  esac
+  if [ "$current_mode" = none ] && [ -n "$TUNNEL_MODE" ] && [ "$TUNNEL_MODE" != none ]; then rotate=true; fi
+
+  if [ "$NEXUS_MODE" != keep ] && [ "$NEXUS_MODE" != none ]; then
+    as_core_user mkdir -p "$AGENTDOCK_HOME_DIR/nexus"
+    as_core_user mkdir -m 700 "$backup" || die "无法创建身份备份，请检查是否有并发重配。"
+    if as_core_user test -f "$identity_file"; then
+      as_core_user cp -p "$identity_file" "$backup/pending"
+      as_core_user mv "$backup/pending" "$backup/device.json"
+    else
+      as_core_user touch "$backup/unpaired"
+    fi
+    IDENTITY_BACKUP="$backup"
+    pair_nexus_once || die "Nexus 配对失败，请使用新的配对码重跑 --reconfigure。"
+  fi
+  run_install_engine repair "$TUNNEL_MODE" "$CLOUDFLARED_PATH" "$TMP_ROOT/repair.json" "$rotate" ||
+    die "运行配置修复失败，请检查安装引擎错误后重跑 --reconfigure。"
+  finish_identity commit
+  clear_onboarding_stage
+}
+
 FRESH_INSTALL=false
 if [ ! -x "$STABLE_BINARY" ]; then
   FRESH_INSTALL=true
 fi
 
 ONBOARDING_STAGE="$(read_onboarding_stage)"
+# 已有 Core 只需一次 repair。区分首次安装的恢复标记，避免重跑时先清空 Tunnel。
+resume_reconfigure=false
+case "$ONBOARDING_STAGE" in
+  reconfigure-*)
+    resume_reconfigure=true
+    [ "$RECONFIGURE" = true ] || die "上次重配未完成，请重新运行 --reconfigure。"
+    ONBOARDING_STAGE=""
+    ;;
+esac
 RESTARTING_ONBOARDING=false
-if [ -n "$ONBOARDING_STAGE" ]; then
+if [ "$RECONFIGURE" = true ] && [ "$FRESH_INSTALL" = false ] && [ -z "$ONBOARDING_STAGE" ]; then
+  ONBOARDING_STAGE=nexus
+  write_onboarding_stage reconfigure-nexus
+  log "重新配置已安装的 AgentDock。"
+elif [ -n "$ONBOARDING_STAGE" ]; then
   RESTARTING_ONBOARDING=true
   log "检测到上次安装未完成，重新开始安装流程。"
   write_onboarding_stage core
@@ -989,13 +1106,15 @@ if [ "$ONBOARDING_STAGE" != nexus ] && [ "$ONBOARDING_STAGE" != tunnel ]; then
 fi
 
 if [ "$PLATFORM" = linux ]; then
-  if [ "$SERVICE_MANAGER" != none ]; then
+  if [ "$SERVICE_MANAGER" = none ]; then
+    SERVICE_GROUP="${AGENTDOCK_SERVICE_GROUP:-$SERVICE_USER}"
+  elif [ "$ONBOARDING_STAGE" = nexus ]; then
+    SERVICE_GROUP="${AGENTDOCK_SERVICE_GROUP:-$(id -gn "$SERVICE_USER")}"
+  else
     ensure_linux_service_user "$SERVICE_USER" "$DATA_DIR"
     SERVICE_GROUP="${AGENTDOCK_SERVICE_GROUP:-$(id -gn "$SERVICE_USER")}"
     run_root mkdir -p "$DATA_DIR"
     run_root chown "$SERVICE_USER:$SERVICE_GROUP" "$DATA_DIR"
-  else
-    SERVICE_GROUP="${AGENTDOCK_SERVICE_GROUP:-$SERVICE_USER}"
   fi
 fi
 
@@ -1019,8 +1138,11 @@ if [ "$ONBOARDING_STAGE" != nexus ] && [ "$ONBOARDING_STAGE" != tunnel ]; then
     ONBOARDING_STAGE=nexus
   fi
 else
-  # Core 已在上一次运行中提交；补齐可能恰好在中断点前尚未创建的 CLI 链接即可。
-  install_linux_cli_link
+  reconfigure_runtime
+  ONBOARDING_STAGE=""
+  NEXUS_MODE=""
+  NEXUS_PAIR_CODE_FILE=""
+  TUNNEL_TOKEN_FILE=""
 fi
 
 if [ "$ONBOARDING_STAGE" = nexus ]; then
