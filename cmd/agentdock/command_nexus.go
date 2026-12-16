@@ -31,13 +31,14 @@ type nexusPairJSONOutput struct {
 }
 
 func runNexusCommand(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if wantsHelp(args) || (len(args) > 0 && args[0] == "help") {
+		writeNexusCommandHelp(stdout)
+		return nil
+	}
 	if len(args) == 0 {
 		return nexusCommandUsageError()
 	}
 	switch args[0] {
-	case "-h", "--help", "help":
-		fmt.Fprintln(stdout, nexusCommandUsageError().Error())
-		return nil
 	case "pair":
 		return runNexusPairCommand(ctx, args[1:], stdout, stderr)
 	case "status":
@@ -241,5 +242,18 @@ func flagWasProvided(fs *flag.FlagSet, name string) bool {
 }
 
 func nexusCommandUsageError() error {
-	return errors.New("用法：agentdock nexus <pair --endpoint <URL> --code <配对码> [--name <名称>] [--agentdock-home <目录>] [--runtime-root <目录>] [--no-restart] [--json] | status [--json] [--agentdock-home <目录>] [--runtime-root <目录>]>")
+	return errors.New("用法：agentdock nexus <pair|status> ...（运行 agentdock nexus --help 查看完整参数）")
+}
+
+// writeNexusCommandHelp 输出 nexus 子命令帮助。
+// nexus 接受 --runtime-root，因此这里补上与其他子命令一致的三级优先级说明。
+func writeNexusCommandHelp(w io.Writer) {
+	writeCommandHelp(w, []string{
+		"agentdock nexus pair --endpoint <URL> --code <配对码> [--name <名称>] [--agentdock-home <目录>] [--runtime-root <目录>] [--no-restart] [--json]",
+		"agentdock nexus status [--json] [--agentdock-home <目录>] [--runtime-root <目录>]",
+	}, nil, nil, nil,
+		"pair 消耗一次性配对码，把本机绑到 NexusDock；status 只读查看当前配对状态。",
+		"运行配置目录优先级：--runtime-root > AGENTDOCK_RUNTIME_ROOT > 平台默认目录。",
+		"Linux 由 systemd/OpenRC 托管时 AGENTDOCK_HOME 以服务配置为准，也可用 --agentdock-home 显式指定。",
+	)
 }

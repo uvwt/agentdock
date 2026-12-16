@@ -42,12 +42,12 @@ type TunnelConfigureRequest struct {
 }
 
 func RunTunnelCommand(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	if len(args) == 0 {
-		return tunnelCommandUsageError()
-	}
-	if args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+	if wantsHelp(args) || (len(args) > 0 && args[0] == "help") {
 		printTunnelCommandUsage(stdout)
 		return nil
+	}
+	if len(args) == 0 {
+		return tunnelCommandUsageError()
 	}
 
 	switch args[0] {

@@ -26,12 +26,12 @@ type serviceCommandResult struct {
 }
 
 func RunServiceCommand(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	if len(args) == 0 {
-		return serviceCommandUsageError()
-	}
-	if args[0] == "-h" || args[0] == "--help" || args[0] == "help" {
+	if wantsHelp(args) || (len(args) > 0 && args[0] == "help") {
 		printServiceCommandUsage(stdout)
 		return nil
+	}
+	if len(args) == 0 {
+		return serviceCommandUsageError()
 	}
 
 	switch args[0] {

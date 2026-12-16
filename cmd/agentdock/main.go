@@ -33,6 +33,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		return nil
 	}
 	if len(args) > 0 && args[0] == "version" {
+		if wantsHelp(args[1:]) {
+			writeVersionCommandHelp(stdout)
+			return nil
+		}
 		switch {
 		case len(args) == 1:
 			printVersion(stdout)
@@ -44,6 +48,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 		}
 	}
 	if len(args) > 0 && args[0] == "update" {
+		if wantsHelp(args[1:]) {
+			writeUpdateCommandHelp(stdout)
+			return nil
+		}
 		switch {
 		case len(args) == 1:
 			return selfupdate.Run(ctx, stdout)
@@ -88,5 +96,29 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) > 0 && args[0] == "uninstall" {
 		return runUninstallCommand(ctx, args[1:], stdout, stderr)
 	}
-	return runServer(ctx, args, stderr)
+	return runServer(ctx, args, stdout, stderr)
+}
+
+// writeVersionCommandHelp 输出 version 子命令帮助。
+func writeVersionCommandHelp(w io.Writer) {
+	writeCommandHelp(w, []string{
+		"agentdock version",
+		"agentdock version --json",
+		"agentdock --version",
+	}, nil, nil, nil,
+		"默认打印可读版本；--json 输出构建信息 JSON。",
+	)
+}
+
+// writeUpdateCommandHelp 输出 update 子命令帮助。
+func writeUpdateCommandHelp(w io.Writer) {
+	writeCommandHelp(w, []string{
+		"agentdock update",
+		"agentdock update --check",
+		"agentdock update --progress-json",
+		"agentdock update --local-archive <zip> --checksum <sha256> --target-version <版本>",
+	}, nil, nil, nil,
+		"--progress-json 让 stdout 只保留稳定的机器事件流，人类可读日志走 stderr。",
+		"--local-archive 供桌面端分发离线 Release ZIP，stage/trial/commit 仍走同一套更新引擎。",
+	)
 }

@@ -32,6 +32,10 @@ type ConfigUpdateRequest struct {
 }
 
 func RunConfigCommand(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if wantsHelp(args) || (len(args) > 0 && args[0] == "help") {
+		writeConfigCommandHelp(stdout)
+		return nil
+	}
 	if len(args) == 0 {
 		return configCommandUsageError()
 	}
@@ -39,6 +43,8 @@ func RunConfigCommand(ctx context.Context, args []string, stdout, stderr io.Writ
 	case "update":
 		flags := flag.NewFlagSet("agentdock config update", flag.ContinueOnError)
 		flags.SetOutput(stderr)
+		// 帮助由上面的 --help 分支负责，出错路径不再打印 Go 默认的英文用法。
+		flags.Usage = func() {}
 		runtimeRoot := flags.String("runtime-root", "", "桌面运行目录")
 		port := flags.Int("port", 0, "本地监听端口")
 		logLevel := flags.String("log-level", "info", "日志级别")
@@ -229,4 +235,18 @@ func validACPProfileIdentifier(value string) bool {
 
 func configCommandUsageError() error {
 	return errors.New("用法：agentdock config update --runtime-root <目录> --port <端口> --log-level <级别> [高级设置]")
+}
+
+// writeConfigCommandHelp 输出 config 子命令帮助。
+// 桌面端日常设置由 update 落盘；参数是双横线风格，帮助固定写到 stdout。
+func writeConfigCommandHelp(w io.Writer) {
+	fmt.Fprintln(w, "用法：")
+	fmt.Fprintln(w, "  agentdock config update --runtime-root <目录> --port <端口> --log-level <级别> [--mcp-apps-mode <full|compact|off>]")
+	fmt.Fprintln(w, "  agentdock config update --runtime-root <目录> [--oauth-access-token-ttl <时长>]")
+	fmt.Fprintln(w, "  agentdock config update --runtime-root <目录> [--browser-enabled] [--browser-cdp-url <URL>] [--browser-reuse-existing-cdp]")
+	fmt.Fprintln(w, "  agentdock config update --runtime-root <目录> [--acp-enabled] [--acp-profiles-json <JSON 数组>] [--acp-default-profile <ID>] [--acp-max-concurrent-prompts <数量>]")
+	fmt.Fprintln(w)
+	fmt.Fprintln(w, "说明：")
+	fmt.Fprintln(w, "  update 把请求写进运行目录里的配置，只改显式传入的字段。")
+	fmt.Fprintln(w, "  运行配置目录优先级：--runtime-root > AGENTDOCK_RUNTIME_ROOT > 平台默认目录。")
 }

@@ -111,6 +111,26 @@ AgentDock uses MCP Streamable HTTP. The exact client syntax varies; a typical lo
 
 See the [documentation](https://docs.nexusdock.co/agentdock/) for configuration and usage details.
 
+## Command-line help
+
+Every subcommand supports `--help`, which prints to stdout and exits with code 0:
+
+```bash
+agentdock --help          # top-level service flags and subcommand overview
+agentdock install --help  # install flags, including advanced/internal ones
+agentdock uninstall --help
+```
+
+Top-level service flags use a single dash (`-host`, `-port`, `-stdio`) while subcommand flags use a double dash (`--install-root`). Startup and install scripts depend on both styles, so they are not interchangeable.
+
+To uninstall without supplying any directory, run:
+
+```bash
+agentdock uninstall --purge
+```
+
+Paths come from the install state recorded by the last install. If no install state exists, or several conflicting ones are found, the command fails and asks for explicit flags instead of guessing paths. Install scripts keep using `--install-root`, `--purge-data`, `--purge-config` and the rest exactly as before.
+
 ## Runtime directories
 
 | Path | Purpose |

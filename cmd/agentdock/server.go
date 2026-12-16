@@ -25,7 +25,7 @@ import (
 	"github.com/uvwt/agentdock/internal/startupdiag"
 )
 
-func runServer(ctx context.Context, args []string, stderr io.Writer) error {
+func runServer(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	serverConfigStartedAt := time.Now()
 	// 旧 Nexus 环境凭据已被配对身份取代。启动前主动清除，避免废弃密钥
 	// 继续留在进程环境并被后续启动的本地工具继承。
@@ -35,38 +35,22 @@ func runServer(ctx context.Context, args []string, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
-	flags := flag.NewFlagSet("agentdock", flag.ContinueOnError)
-	flags.SetOutput(stderr)
-	flags.Usage = func() {
-		fmt.Fprintln(stderr, "用法：")
-		fmt.Fprintln(stderr, "  agentdock [服务参数]")
-		fmt.Fprintln(stderr, "  agentdock --version")
-		fmt.Fprintln(stderr, "  agentdock version [--json]")
-		fmt.Fprintln(stderr, "  agentdock update [--check]")
-		fmt.Fprintln(stderr, "  agentdock service <status|start|stop|restart|autostart> [--runtime-root <目录>]")
-		fmt.Fprintln(stderr, "  agentdock tunnel <status|start|stop|restart|regenerate|configure|autostart> [--runtime-root <目录>]")
-		fmt.Fprintln(stderr, "  agentdock skill bootstrap --bundle <目录>")
-		fmt.Fprintln(stderr, "  agentdock nexus pair --endpoint <URL> --code <配对码> [--name <名称>] [--agentdock-home <目录>] [--runtime-root <目录>] [--no-restart] [--json]")
-		fmt.Fprintln(stderr, "  agentdock nexus status [--json] [--agentdock-home <目录>] [--runtime-root <目录>]")
-		fmt.Fprintln(stderr, "  agentdock install --install-root <目录> [--payload-dir <目录>|--binary <文件>]")
-		fmt.Fprintln(stderr, "  agentdock uninstall --install-root <目录>")
-		fmt.Fprintln(stderr, "\n服务参数：")
-		flags.PrintDefaults()
-	}
-	flags.StringVar(&cfg.Host, "host", cfg.Host, "HTTP bind host")
-	flags.IntVar(&cfg.Port, "port", cfg.Port, "HTTP bind port")
-	flags.StringVar(&cfg.LogLevel, "log-level", cfg.LogLevel, "log level: debug, info, warn, error")
+	flags := newCommandFlagSet("agentdock", stderr)
+	flags.StringVar(&cfg.Host, "host", cfg.Host, "HTTP 监听地址")
+	flags.IntVar(&cfg.Port, "port", cfg.Port, "HTTP 监听端口")
+	flags.StringVar(&cfg.LogLevel, "log-level", cfg.LogLevel, "日志级别：debug、info、warn、error")
 	mcpAppsMode := string(cfg.MCPAppsMode)
-	flags.StringVar(&mcpAppsMode, "mcp-apps-mode", mcpAppsMode, "chat card mode: full, compact, off")
-	flags.BoolVar(&cfg.BrowserEnabled, "browser-enabled", cfg.BrowserEnabled, "expose optional browser automation tools")
-	flags.StringVar(&cfg.BrowserExecutablePath, "browser-executable-path", cfg.BrowserExecutablePath, "optional absolute Chrome, Chromium, or Edge executable path")
-	flags.StringVar(&cfg.BrowserCDPURL, "browser-cdp-url", cfg.BrowserCDPURL, "optional existing Chromium CDP endpoint to attach")
-	flags.BoolVar(&cfg.BrowserReuseExistingCDP, "browser-reuse-existing-cdp", cfg.BrowserReuseExistingCDP, "discover and reuse a unique local existing CDP browser before launching one")
-	flags.BoolVar(&cfg.Stdio, "stdio", cfg.Stdio, "serve JSON-RPC over stdio")
+	flags.StringVar(&mcpAppsMode, "mcp-apps-mode", mcpAppsMode, "聊天卡片模式：full、compact、off")
+	flags.BoolVar(&cfg.BrowserEnabled, "browser-enabled", cfg.BrowserEnabled, "开启可选的浏览器自动化工具")
+	flags.StringVar(&cfg.BrowserExecutablePath, "browser-executable-path", cfg.BrowserExecutablePath, "可选：本机 Chrome、Chromium 或 Edge 可执行文件的绝对路径")
+	flags.StringVar(&cfg.BrowserCDPURL, "browser-cdp-url", cfg.BrowserCDPURL, "可选：附加到本机已有的 Chromium CDP 端点")
+	flags.BoolVar(&cfg.BrowserReuseExistingCDP, "browser-reuse-existing-cdp", cfg.BrowserReuseExistingCDP, "先复用本机唯一的已有 CDP 浏览器，没有再新启动")
+	flags.BoolVar(&cfg.Stdio, "stdio", cfg.Stdio, "通过 stdio 提供 JSON-RPC 服务")
+	if wantsHelp(args) {
+		writeRootCommandHelp(stdout, flags)
+		return nil
+	}
 	if err := flags.Parse(args); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return nil
-		}
 		return err
 	}
 	if flags.NArg() != 0 {
@@ -170,4 +154,40 @@ func serveStdio(ctx context.Context, server *mcp.Server) error {
 	case <-ctx.Done():
 		return nil
 	}
+}
+
+// writeRootCommandHelp 输出顶层帮助。
+// 顶层服务参数沿用 Go 单横线（启动脚本与 OS 适配层按这些名字拉起进程），
+// 子命令参数是双横线；两套风格都在这里写明，但一个参数名都不改。
+func writeRootCommandHelp(w io.Writer, flags *flag.FlagSet) {
+	usage := []string{
+		"agentdock [服务参数]",
+		"agentdock --version | version [--json]",
+		"agentdock update [--check|--progress-json]",
+		"agentdock service <status|start|stop|restart|autostart> [--runtime-root <目录>]",
+		"agentdock tunnel <status|start|stop|restart|regenerate|configure|autostart> [--runtime-root <目录>]",
+		"agentdock config update --runtime-root <目录> --port <端口> --log-level <级别>",
+		"agentdock component <status|install|update|uninstall> cloudflared",
+		"agentdock skill bootstrap --bundle <目录>",
+		"agentdock nexus pair --endpoint <URL> --code <配对码> [--name <名称>] [--agentdock-home <目录>] [--runtime-root <目录>] [--no-restart] [--json]",
+		"agentdock nexus status [--json] [--agentdock-home <目录>] [--runtime-root <目录>]",
+		"agentdock install --install-root <目录> [--payload-dir <目录>|--binary <文件>]",
+		"agentdock uninstall --purge",
+		"agentdock uninstall --install-root <目录> [--purge-config|--purge-data]",
+	}
+	writeCommandHelp(w, usage, flags, []helpFlagGroup{
+		{title: "顶层服务参数（单横线）", names: []string{"host", "port", "log-level", "mcp-apps-mode", "stdio"}, singleDash: true},
+		{title: "可选浏览器参数（顶层单横线，默认不开启）", names: []string{"browser-enabled", "browser-executable-path", "browser-cdp-url", "browser-reuse-existing-cdp"}, singleDash: true},
+	}, map[string]string{
+		"host":                    "<地址>",
+		"port":                    "<端口>",
+		"log-level":               "<级别>",
+		"mcp-apps-mode":           "<模式>",
+		"browser-executable-path": "<文件>",
+		"browser-cdp-url":         "<URL>",
+	},
+		"顶层服务参数是单横线（-host、-port），子命令参数是双横线（--install-root）；两套风格已被启动脚本和 OS 适配层使用，不重命名。",
+		"运行配置目录优先级：--runtime-root > AGENTDOCK_RUNTIME_ROOT > 平台默认目录。",
+		"给人用的卸载入口：agentdock uninstall --purge，路径从上次安装落盘的状态读取，不需要手工传四个目录参数。",
+	)
 }

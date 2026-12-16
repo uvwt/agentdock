@@ -115,6 +115,26 @@ AgentDock 使用 MCP Streamable HTTP。下面是本地连接的通用配置示�
 
 配置与使用详情见[在线文档](https://docs.nexusdock.co/agentdock/)。
 
+## 命令行帮助
+
+每个子命令都支持 `--help`，帮助写到标准输出并以退出码 0 结束：
+
+```bash
+agentdock --help          # 顶层服务参数与子命令总览
+agentdock install --help  # 安装参数，含高级/内部参数
+agentdock uninstall --help
+```
+
+顶层服务参数用单横线（`-host`、`-port`、`-stdio`），子命令参数用双横线（`--install-root`）。这两套写法被启动脚本和安装脚本依赖，不能互换。
+
+只想卸载、不想再手填目录时直接执行：
+
+```bash
+agentdock uninstall --purge
+```
+
+路径从上次安装落盘的状态读取；读不到安装状态、或存在多份互相冲突的安装记录时会报错并提示显式传参，不会自动猜路径。安装脚本继续使用 `--install-root`、`--purge-data`、`--purge-config` 等原有参数，行为不变。
+
 ## 运行目录
 
 | 路径 | 用途 |
