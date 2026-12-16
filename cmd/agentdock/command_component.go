@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -15,6 +14,10 @@ import (
 )
 
 func runComponentCommand(ctx context.Context, args []string, stdout, stderr io.Writer) error {
+	if wantsHelp(args) || (len(args) > 0 && args[0] == "help") {
+		writeComponentCommandHelp(stdout)
+		return nil
+	}
 	if len(args) < 2 {
 		return errors.New("用法：agentdock component <status|install|update|uninstall> cloudflared")
 	}
@@ -24,8 +27,7 @@ func runComponentCommand(ctx context.Context, args []string, stdout, stderr io.W
 		return fmt.Errorf("不支持的 component：%s", name)
 	}
 
-	flags := flag.NewFlagSet("agentdock component "+action+" "+name, flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	flags := newCommandFlagSet("agentdock component "+action+" "+name, stderr)
 	runtimeRoot := flags.String("runtime-root", component.DefaultRuntimeRoot(), "AgentDock 桌面运行目录")
 	jsonOutput := flags.Bool("json", false, "输出 JSON")
 	progressJSON := flags.Bool("progress-json", false, "输出 JSON 进度事件")
@@ -118,4 +120,16 @@ func runComponentCommand(ctx context.Context, args []string, stdout, stderr io.W
 	default:
 		return errors.New("用法：agentdock component <status|install|update|uninstall> cloudflared")
 	}
+}
+
+// writeComponentCommandHelp 输出 component 子命令帮助。
+func writeComponentCommandHelp(w io.Writer) {
+	writeCommandHelp(w, []string{
+		"agentdock component status cloudflared [--runtime-root <目录>] [--json]",
+		"agentdock component <install|update> cloudflared [--runtime-root <目录>] [--progress-json] [--catalog-url <URL>]",
+		"agentdock component uninstall cloudflared [--runtime-root <目录>]",
+	}, nil, nil, nil,
+		"cloudflared 是当前唯一支持的组件；status 不接受 --progress-json、--source 或 --catalog-url。",
+		"省略 --runtime-root 时使用平台默认运行目录。",
+	)
 }

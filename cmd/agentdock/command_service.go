@@ -20,6 +20,15 @@ func runServiceCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 		flags := flag.NewFlagSet("agentdock service launch-core", flag.ContinueOnError)
 		flags.SetOutput(stderr)
 		runtimeRoot := flags.String("runtime-root", desktopruntime.DefaultRuntimeRoot(), "AgentDock 运行配置目录")
+		if wantsHelp(args[1:]) {
+			writeCommandHelp(stdout, []string{"agentdock service launch-core [--runtime-root <目录>]"}, flags,
+				[]helpFlagGroup{{title: helpMainGroup, names: []string{"runtime-root"}}},
+				map[string]string{"runtime-root": "<目录>"},
+				"launch-core 是桌面安装内部入口，由启动器调用，普通用户不需要直接执行。",
+				"运行配置目录优先级：--runtime-root > AGENTDOCK_RUNTIME_ROOT > 平台默认目录。",
+			)
+			return nil
+		}
 		if err := flags.Parse(args[1:]); err != nil {
 			return err
 		}
@@ -48,7 +57,7 @@ func runServiceCommand(ctx context.Context, args []string, stdout, stderr io.Wri
 			return err
 		}
 		startupdiag.Log(startupLogger, "core", "prepare_core_environment", prepareStartedAt, slog.String("result", "ok"))
-		err = runServer(ctx, nil, stderr)
+		err = runServer(ctx, nil, stderr, stderr)
 		if err != nil && logOutput != nil {
 			fmt.Fprintf(stderr, "agentdock: %v\n", err)
 		}

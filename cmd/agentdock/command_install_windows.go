@@ -6,7 +6,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"flag"
 	"fmt"
 	"io"
 	"os"
@@ -20,14 +19,21 @@ import (
 )
 
 func runInstallPrepareWindowsLegacy(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	flags := flag.NewFlagSet("agentdock install prepare-windows-legacy", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	flags := newCommandFlagSet("agentdock install prepare-windows-legacy", stderr)
 	var request installer.WindowsLegacyBootstrapRequest
 	flags.StringVar(&request.InstallRoot, "install-root", "", "AgentDock Windows 安装根目录")
 	flags.StringVar(&request.Version, "legacy-version", "", "当前 legacy 安装版本")
 	flags.StringVar(&request.CorePath, "legacy-core", "", "当前 legacy Core 路径")
 	flags.StringVar(&request.TrayPath, "legacy-tray", "", "当前 legacy Tray 路径")
 	flags.StringVar(&request.PayloadDir, "payload-dir", "", "包含 Arbiter/WSL helper 的新 Release 载荷目录")
+	if wantsHelp(args) {
+		writeCommandHelp(stdout, []string{
+			"agentdock install prepare-windows-legacy --install-root <目录> --legacy-version <版本> --legacy-core <文件> --legacy-tray <文件> --payload-dir <目录>",
+		}, flags, []helpFlagGroup{{title: helpMainGroup, names: []string{"install-root", "legacy-version", "legacy-core", "legacy-tray", "payload-dir"}}}, map[string]string{"install-root": "<目录>", "legacy-version": "<版本>", "legacy-core": "<文件>", "legacy-tray": "<文件>", "payload-dir": "<目录>"},
+			"只在 Windows 上由 install.ps1 调用，用于从 legacy 安装迁移到 generation 布局。",
+		)
+		return nil
+	}
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
@@ -42,9 +48,16 @@ func runInstallPrepareWindowsLegacy(ctx context.Context, args []string, stdout, 
 }
 
 func runInstallDetachEngine(ctx context.Context, args []string, stdout, stderr io.Writer) error {
-	flags := flag.NewFlagSet("agentdock install detach-engine", flag.ContinueOnError)
-	flags.SetOutput(stderr)
+	flags := newCommandFlagSet("agentdock install detach-engine", stderr)
 	output := flags.String("output", "", "卸载事务使用的临时 Installer Engine 路径")
+	if wantsHelp(args) {
+		writeCommandHelp(stdout, []string{
+			"agentdock install detach-engine --output <临时文件>",
+		}, flags, []helpFlagGroup{{title: helpMainGroup, names: []string{"output"}}}, map[string]string{"output": "<文件>"},
+			"把当前 Installer Engine 复制到临时路径，供卸载事务在替换二进制时继续执行。",
+		)
+		return nil
+	}
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
