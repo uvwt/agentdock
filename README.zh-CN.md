@@ -80,6 +80,8 @@ AgentDock 是连接 AI 助手与真实设备的桥梁，让 AI 在你的电脑�
 
 ### 连接设备
 
+Linux 或 macOS 命令行安装后，运行 `sh install.sh --reconfigure` 可重新选择 NexusDock 和 Cloudflare Tunnel，无需卸载，不清空用户数据。重新配对需要新配对码，会替换本地节点身份；`--nexus none` 跳过配对并保留原身份，`--tunnel none` 关闭隧道。显式参数优先；设置 `AGENTDOCK_NONINTERACTIVE=true` 时不提问，未指定的设置沿用现值。中断后带 `--reconfigure` 重跑，已使用的配对码需要换新。
+
 macOS 和 Windows 用户可在控制面板的**连接**页配对到官方远程服务：前往 [NexusDock 设备页](https://mcp.nexusdock.co/workspace/devices)获取配对码，输入后点击**连接**。也可以选择自托管服务。
 
 需要本地 MCP 或公网直连时，进入**设置 → 高级连接**，也可从连接页的**高级连接设置**入口进入。在这里查看本地 MCP 地址和访问凭据，并配置 Cloudflare 临时公网地址或固定域名。Linux 和 Docker 用户按安装文档配置连接。
