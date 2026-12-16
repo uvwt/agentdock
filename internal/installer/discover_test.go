@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/uvwt/agentdock/internal/envstore"
 	"github.com/uvwt/agentdock/internal/updateengine"
 )
 
@@ -23,21 +24,24 @@ func writeTestTransaction(t *testing.T, root string, transaction Transaction) {
 
 // TestUninstallStateCandidatesCoversExecutableLayouts 钉住两种安装布局都能被候选覆盖。
 func TestUninstallStateCandidatesCoversExecutableLayouts(t *testing.T) {
-	candidates := UninstallStateCandidates("/opt/agentdock/bin/agentdock")
+	// 用 t.TempDir + filepath.Join 构造，避免依赖 POSIX 路径字面量。
+	root := filepath.Join(t.TempDir(), "agentdock")
+	binDir := filepath.Join(root, "bin")
+	candidates := UninstallStateCandidates(filepath.Join(binDir, "agentdock"))
 	if len(candidates) == 0 {
 		t.Fatal("候选目录不能为空")
 	}
-	if candidates[0] != "/opt/agentdock/bin" {
-		t.Fatalf("第一候选应先是可执行文件所在目录，实际 %s", candidates[0])
+	if candidates[0] != binDir {
+		t.Fatalf("第一候选应先是可执行文件所在目录 %s，实际 %s", binDir, candidates[0])
 	}
 	found := false
 	for _, candidate := range candidates {
-		if candidate == "/opt/agentdock" {
+		if candidate == root {
 			found = true
 		}
 	}
 	if !found {
-		t.Fatalf("候选目录必须包含安装根目录 /opt/agentdock，实际 %v", candidates)
+		t.Fatalf("候选目录必须包含安装根目录 %s，实际 %v", root, candidates)
 	}
 }
 
@@ -114,8 +118,12 @@ func TestResolveUninstallTargetsReadsTargetsAndEnvFallback(t *testing.T) {
 	}
 	home := filepath.Join(root, "data", ".agentdock")
 	work := filepath.Join(root, "data", "AgentDock")
-	env := "AGENTDOCK_HOME=" + home + "\nAGENTDOCK_DEFAULT_DIR=" + work + "\n"
-	if err := os.WriteFile(filepath.Join(runtimeRoot, "agentdock.env"), []byte(env), 0o600); err != nil {
+	// 必须按生产写入方的编码落盘：Windows 路径含反斜杠，裸拼会被解析器当转义吃掉。
+	env := marshalInstallEnv(map[string]string{
+		"AGENTDOCK_HOME":        home,
+		"AGENTDOCK_DEFAULT_DIR": work,
+	})
+	if err := os.WriteFile(filepath.Join(runtimeRoot, "agentdock.env"), env, 0o600); err != nil {
 		t.Fatalf("write env: %v", err)
 	}
 	targets, err := ResolveUninstallTargets(root)
@@ -160,5 +168,28 @@ func TestResolveUninstallTargetsRejectsMissingState(t *testing.T) {
 	}
 	if runtime.GOOS == "windows" && !strings.Contains(err.Error(), root) {
 		t.Fatalf("错误信息应带上尝试过的路径：%v", err)
+	}
+}
+
+// TestInstallEnvRoundTripKeepsWindowsPath 钉住 agentdock.env 的写读往返对反斜杠路径无损：
+// Windows 路径含 `\`，写入方用 marshalInstallEnv 转义，解析方按同一规则还原。
+// 这个用例不依赖宿主路径形态，在 Linux/macOS 上也能守住 Windows 那条回归。
+func TestInstallEnvRoundTripKeepsWindowsPath(t *testing.T) {
+	values := map[string]string{
+		"AGENTDOCK_HOME":        `C:\Users\runneradmin\AppData\Local\AgentDock\home`,
+		"AGENTDOCK_DEFAULT_DIR": `C:\Users\runner admin\Documents\AgentDock`,
+	}
+	path := filepath.Join(t.TempDir(), "agentdock.env")
+	if err := os.WriteFile(path, marshalInstallEnv(values), 0o600); err != nil {
+		t.Fatalf("write env: %v", err)
+	}
+	parsed, err := envstore.ParseFile(path)
+	if err != nil {
+		t.Fatalf("parse env: %v", err)
+	}
+	for key, want := range values {
+		if parsed[key] != want {
+			t.Fatalf("%s 写读往返丢失字符：want %q got %q", key, want, parsed[key])
+		}
 	}
 }
