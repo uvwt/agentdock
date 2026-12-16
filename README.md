@@ -77,6 +77,8 @@ See [Install AgentDock](https://uvwt.github.io/agentdock-docs/docs/getting-start
 
 ### Connect your device
 
+On Linux or macOS CLI, run `sh install.sh --reconfigure` to revisit NexusDock and Cloudflare Tunnel settings without uninstalling or clearing user data. Use a fresh pairing code to replace the local node identity; `--nexus none` skips pairing and keeps the current identity. `--tunnel none` disables the tunnel. Explicit options take precedence. With `AGENTDOCK_NONINTERACTIVE=true`, omitted settings are retained without prompts. After an interruption, rerun with `--reconfigure` and a fresh code if the previous one was consumed.
+
 On macOS and Windows, open **Connections** in the control panel to pair your device with the official remote service. Get a pairing code from the [NexusDock devices page](https://mcp.nexusdock.co/workspace/devices), enter it, and click **Connect**. You can also choose a self-hosted service.
 
 For local MCP or direct public access, open **Settings → Advanced connection**, or use **Advanced connection settings** on the Connections page. This is where you find the local MCP address, access credentials, and Cloudflare settings for a temporary public address or fixed domain. For Linux and Docker, follow the installation documentation to configure the connection.
