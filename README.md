@@ -12,7 +12,7 @@ Open ChatGPT in your browser and manage multiple computers and servers from one 
 
 <a href="https://trendshift.io/repositories/136526?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-136526" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/136526/daily?language=Go" alt="uvwt%2Fagentdock | Trendshift" width="250" height="55"/></a>
 
-[Documentation](https://docs.nexusdock.co/agentdock/) · [Download](https://www.nexusdock.co/download/) · [Code signing policy](./docs/code-signing-policy.md) · [Community](https://qun.qq.com/universal-share/share?ac=1&authKey=Rp86bSzI7vqm87KoYlKawgsPZ440Ubhyezw6Qkgcn3JISwX3zXxsXkbS5598RrY5&busi_data=eyJncm91cENvZGUiOiIxMDgxMzM3MDE5IiwidG9rZW4iOiJ0Mlg1bUU1ZWtuZzF3SHJDT3pSaGsrOURIMlNYaXBlYllOUjNLZ1BUb1hzM2lJSTZjeVNldzU0ajl0SjRVZkx2IiwidWluIjoiMzIwMjA4ODAzMiJ9&data=W28mWvuqaLf_Fwnf0CgAJXuDs6l3A78V7AoWZnizPboCpKoQMzHzZ-UlluYo47U3tmIBHK2xIgWEVEJbTiGsPQ&svctype=4&tempid=h5_group_info)
+[Documentation](https://docs.nexusdock.co/) · [Download](https://www.nexusdock.co/download/) · [Code signing policy](./docs/code-signing-policy.md) · [Community](https://qun.qq.com/universal-share/share?ac=1&authKey=Rp86bSzI7vqm87KoYlKawgsPZ440Ubhyezw6Qkgcn3JISwX3zXxsXkbS5598RrY5&busi_data=eyJncm91cENvZGUiOiIxMDgxMzM3MDE5IiwidG9rZW4iOiJ0Mlg1bUU1ZWtuZzF3SHJDT3pSaGsrOURIMlNYaXBlYllOUjNLZ1BUb1hzM2lJSTZjeVNldzU0ajl0SjRVZkx2IiwidWluIjoiMzIwMjA4ODAzMiJ9&data=W28mWvuqaLf_Fwnf0CgAJXuDs6l3A78V7AoWZnizPboCpKoQMzHzZ-UlluYo47U3tmIBHK2xIgWEVEJbTiGsPQ&svctype=4&tempid=h5_group_info)
 
 [![CI](https://github.com/uvwt/agentdock/actions/workflows/ci.yml/badge.svg)](https://github.com/uvwt/agentdock/actions/workflows/ci.yml)
 [![GitHub Release](https://img.shields.io/github/v/release/uvwt/agentdock?display_name=tag&logo=github)](https://github.com/uvwt/agentdock/releases)
@@ -65,19 +65,21 @@ It provides unified, secure, and controlled file, command, Git, Skill, MCP, brow
 
 Regular users can install AgentDock from the official package for their operating system. You do not need the source code or Go.
 
-See [Install AgentDock](https://uvwt.github.io/agentdock-docs/docs/getting-started/install) for the complete instructions.
+See [Install AgentDock](https://docs.nexusdock.co/docs/getting-started/install) for the complete instructions.
 
 | Platform | Documentation |
 | --- | --- |
-| Docker | [Docker installation](https://uvwt.github.io/agentdock-docs/docs/getting-started/docker) |
-| Linux | [Automated Linux installation](https://uvwt.github.io/agentdock-docs/docs/getting-started/linux) |
-| Linux / VPS | [Manual systemd deployment](https://uvwt.github.io/agentdock-docs/docs/getting-started/vps) |
-| macOS | [macOS installation](https://uvwt.github.io/agentdock-docs/docs/getting-started/macos) |
-| Windows | [Graphical Windows installer](https://uvwt.github.io/agentdock-docs/docs/getting-started/windows) |
+| Docker | [Docker installation](https://docs.nexusdock.co/docs/getting-started/docker) |
+| Linux | [Automated Linux installation](https://docs.nexusdock.co/docs/getting-started/linux) |
+| Linux / VPS | [Linux server deployment](https://docs.nexusdock.co/docs/operations/linux) |
+| macOS | [macOS installation](https://docs.nexusdock.co/docs/getting-started/macos) |
+| Windows | [Graphical Windows installer](https://docs.nexusdock.co/docs/getting-started/windows) |
 
 ### Connect your device
 
-On Linux or macOS CLI, run `sh install.sh --reconfigure` to revisit NexusDock and Cloudflare Tunnel settings without uninstalling or clearing user data. Use a fresh pairing code to replace the local node identity; `--nexus none` skips pairing and keeps the current identity. `--tunnel none` disables the tunnel. Explicit options take precedence. With `AGENTDOCK_NONINTERACTIVE=true`, omitted settings are retained without prompts. After an interruption, rerun with `--reconfigure` and a fresh code if the previous one was consumed.
+On Linux or macOS command-line installations, manage the installed service with `agentdock` (run as root on Linux; on macOS CLI use `~/.local/bin/agentdock` if it is not in `PATH`): `agentdock service status` or `restart`, `agentdock update --check` then `agentdock update`, `agentdock nexus pair --endpoint https://mcp.nexusdock.co --code <pairing-code>` and `agentdock nexus status`, and `agentdock tunnel status`. See [Linux and servers](https://docs.nexusdock.co/docs/operations/linux) for defaults, PATH assumptions, and fallbacks.
+
+To change NexusDock or Cloudflare Tunnel settings without uninstalling or clearing user data, rerun the installer with `--reconfigure`. The v1.2.0 release installer does not include `--reconfigure`; it is in the current `main` script, so download it and check `--help` first. A plain rerun keeps current settings and does not ask again; reconfiguring keeps user data and needs a fresh pairing code to replace the node identity, `--nexus none` skips pairing and keeps the current identity, and `--tunnel none` disables the Tunnel. See [Linux and servers](https://docs.nexusdock.co/docs/operations/linux) and [Desktop advanced settings](https://docs.nexusdock.co/docs/operations/desktop) for step-by-step details and platform differences.
 
 On macOS and Windows, open **Connections** in the control panel to pair your device with the official remote service. Get a pairing code from the [NexusDock devices page](https://mcp.nexusdock.co/workspace/devices), enter it, and click **Connect**. You can also choose a self-hosted service.
 
@@ -111,34 +113,31 @@ AgentDock uses MCP Streamable HTTP. The exact client syntax varies; a typical lo
 - **Coding assistants:** Connect Codex, Claude, and other supported coding assistants to develop projects on your devices.
 - **Task recovery:** Save progress and checkpoints so long-running work can continue after an interruption.
 
-See the [documentation](https://docs.nexusdock.co/agentdock/) for configuration and usage details.
+See the [documentation](https://docs.nexusdock.co/) for configuration and usage details.
 
 ## Command-line help
 
-Every subcommand supports `--help`, which prints to stdout and exits with code 0:
+Every subcommand supports `--help`, which prints to stdout and exits with code 0. Check the flags from the binary you actually have:
 
 ```bash
-agentdock --help          # top-level service flags and subcommand overview
-agentdock install --help  # install flags, including advanced/internal ones
+agentdock --help
 agentdock uninstall --help
 ```
 
 Top-level service flags use a single dash (`-host`, `-port`, `-stdio`) while subcommand flags use a double dash (`--install-root`). Startup and install scripts depend on both styles, so they are not interchangeable.
 
-To uninstall without supplying any directory, run:
-
-```bash
-agentdock uninstall --purge
-```
-
-Paths come from the install state recorded by the last install. If no install state exists, or several conflicting ones are found, the command fails and asks for explicit flags instead of guessing paths. Install scripts keep using `--install-root`, `--purge-data`, `--purge-config` and the rest exactly as before.
+Uninstall options differ by tool, version, and platform. On Unix, rerunning the installer with `--uninstall` removes the program and service while keeping user data; `--purge-config` also removes runtime configuration, and `--purge-data` also deletes state and the default working directory. `agentdock uninstall` is an advanced command with explicit paths, and `agentdock uninstall --purge` (current `main` CLI only; not in v1.2.0) reads recorded install paths and can stop and ask for explicit flags on the standard Linux layout. Purge operations are irreversible—back up first and see the documentation. Windows and desktop apps use their in-app or system uninstaller instead of these Unix flags.
 
 ## Runtime directories
+
+Desktop installs and direct binaries default to:
 
 | Path | Purpose |
 | --- | --- |
 | `~/AgentDock` | Default working directory for relative file operations |
 | `~/.agentdock` | AgentDock state, configuration, sessions, and extension data |
+
+A standard Linux system installation uses `/etc/agentdock` for runtime configuration and keeps state and the default working directory under `/srv/agentdock` (`/srv/agentdock/.agentdock`, `/srv/agentdock/AgentDock`). See [Linux and servers](https://docs.nexusdock.co/docs/operations/linux) for defaults and custom-path flags.
 
 Want to support the project or showcase your brand? [Contact the maintainer](mailto:t80980@gmail.com).
 
@@ -152,7 +151,7 @@ Want to support the project or showcase your brand? [Contact the maintainer](mai
 
 ## Related links
 
-- [Documentation](https://docs.nexusdock.co/agentdock/)
+- [Documentation](https://docs.nexusdock.co/)
 - [GitHub Releases](https://github.com/uvwt/agentdock/releases)
 - [Linux Do](https://linux.do/)
 

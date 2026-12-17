@@ -44,6 +44,15 @@ agentdock service restart
 
 如果 CLI 不在 PATH，优先由 AgentDock.app 自己保存设置或控制 Core，不要为了重启额外安装第二套 Core。
 
+## macOS 命令行安装（Unix 脚本）
+
+`install.sh` 可在 macOS 上安装命令行运行时，这与 `AgentDock.app` 是两套入口；不要用脚本卸载/重配图形 App 安装，也不要把图形 App 的配置文件当成命令行实例的事实源。
+
+- 默认 CLI 在 `~/.local/bin/agentdock`（`~/.local/bin` 不在 `PATH` 时用完整路径），默认运行配置在 `~/Library/Application Support/AgentDock`，用户状态在 `~/.agentdock`，默认工作目录在 `~/AgentDock`。
+- 不带 `--register-service` 只安装运行时；加 `--register-service` 才注册 LaunchAgent。启动/重启用 `~/.local/bin/agentdock service status|restart`；更新先执行 `~/.local/bin/agentdock update --check`，再执行 `update`。
+- 修改连接：普通重跑已配置安装不会重问；当前 `main` 脚本支持 `--reconfigure`（保留用户数据、重新询问 NexusDock/Tunnel；重新配对需新配对码并替换节点身份，`--nexus none` 保留现有身份，`--tunnel none` 关闭 Tunnel），v1.2.0 正式版脚本不支持（会报未知参数），使用前先执行 `sh install.sh --help` 确认。
+- 卸载：`sh install.sh --uninstall` 移除命令行运行时、已注册的后台服务、运行配置和日志，保留 `~/.agentdock` 与 `~/AgentDock`；只有加 `--purge-data` 才删除这两处用户数据，不可恢复，执行前先备份。`agentdock uninstall --purge` 仅当前 `main` CLI 提供（v1.2.0 没有）。不要在图形 App 安装上运行脚本卸载。
+
 ## 不要做的事
 
 - 不要创建 `~/Library/LaunchAgents/com.uvwt.agentdock*.plist` 作为替代生命周期。当前 macOS Desktop 由 AgentDock.app 的 SMAppService 管理后台 Core/Tunnel。

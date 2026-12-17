@@ -182,4 +182,4 @@ AgentDock 对外保留稳定的管理语义，不把 ACP 协议的每个底层�
 - `agentdock_context` 显示 ACP 已启用但 ChatGPT 没有 ACP 工具：先按 ChatGPT 工具 Schema 缓存流程刷新插件并新建会话。
 - Adapter 启动后要求登录：使用 Provider 自己的登录 / ACP authentication 流程，不把凭据硬编码进 AgentDock 参数。
 
-官方用户文档：<https://uvwt.github.io/agentdock-docs/zh-CN/docs/guides/coding-agents>
+官方用户文档：<https://docs.nexusdock.co/zh-CN/docs/guides/coding-agents>

@@ -74,6 +74,59 @@ sudo -u agentdock agentdock nexus status \
 Core 使用的 `AGENTDOCK_HOME/nexus/device.json` 一致。不能在普通登录用户的
 家目录（如 `~/.agentdock`）中无 `sudo`、无 `--agentdock-home` 配对后就认为系统服务已连接。仅查询状态时可使用 `--json`，不会输出 Device Token。
 
+## 日常操作命令
+
+以下命令适用于官方默认系统安装：`/usr/local/bin/agentdock` 可用时直接使用 `agentdock`；不在 PATH 时改用 `/opt/agentdock/bin/agentdock`。自定义运行配置目录加 `--runtime-root <目录>`，状态目录用 `--agentdock-home <目录>`。
+
+查询状态、启停与重启：
+
+```bash
+sudo systemctl status agentdock --no-pager
+sudo systemctl restart agentdock
+sudo agentdock service status
+sudo agentdock service restart
+```
+
+OpenRC 对应 `sudo rc-service agentdock status` 和 `sudo rc-service agentdock restart`；`agentdock service start|stop|restart|status` 语义相同。桌面客户端不执行这些命令。
+
+检查与安装更新：
+
+```bash
+sudo agentdock update --check
+sudo agentdock update
+```
+
+`update` 会安装更新、保留任务/Skill/配置/工作目录并重启托管服务。NexusDock 配对和 Tunnel 状态命令见上文；`sudo agentdock tunnel status|restart|regenerate` 可用，`regenerate` 只替换临时公网地址并保留凭据。
+
+### 修改连接（`--reconfigure`）
+
+普通重跑已配置的安装脚本会保留当前设置，不会重新询问。要重新选择 NexusDock/Tunnel 又保留用户数据，使用支持 `--reconfigure` 的脚本：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/uvwt/agentdock/main/scripts/install/install.sh \
+  -o /tmp/install-agentdock.sh
+sh /tmp/install-agentdock.sh --help
+sudo sh /tmp/install-agentdock.sh --reconfigure
+```
+
+当前 `main` 脚本支持 `--reconfigure`；v1.2.0 正式版脚本没有该参数（会报 `未知参数：--reconfigure`），v1.2.0 可按其 `--help` 使用显式 `--nexus official|self-hosted|none`、`--tunnel none|quick|named`（重新配对需要新配对码）。`--reconfigure` 会重新询问设置并保留用户数据；重新配对需新的配对码并替换本地节点身份；`--nexus none` 跳过配对并保留现有身份，`--tunnel none` 关闭 Tunnel；显式参数优先，`AGENTDOCK_NONINTERACTIVE=true` 时未指定项沿用现值；不能与 `--uninstall`、`--purge-config` 或 `--purge-data` 同用。中断后重跑，已使用的配对码要换新。
+
+### 卸载与彻底删除
+
+```bash
+sudo sh /tmp/install-agentdock.sh --uninstall
+sudo sh /tmp/install-agentdock.sh --uninstall --purge-config
+sudo sh /tmp/install-agentdock.sh --uninstall --purge-data
+```
+
+- `--uninstall`：移除程序和系统服务，保留 `/etc/agentdock` 运行配置以及 `/srv/agentdock/.agentdock`、`/srv/agentdock/AgentDock`。
+- `--uninstall --purge-config`：额外删除 `agentdock.env` 等运行配置（含 Bearer Token、Tunnel 设置），保留用户状态和工作目录。
+- `--uninstall --purge-data`：连同运行配置、程序、用户状态和默认工作目录一起删除，不可恢复。
+
+执行 `--purge-data` 前先备份需要的数据（备份可能含凭据和节点身份）；不要把彻底清空作为默认卸载方式。
+
+`agentdock uninstall` 面向高级或显式路径布局，需要 `--install-root` 等显式参数；`agentdock uninstall --purge` 仅当前 `main` CLI 提供（v1.2.0 没有），会尝试从落盘安装状态读取路径。标准 Linux 布局的安装状态在 `/etc/agentdock`，而 `--purge` 的发现范围只包括可执行文件目录及其祖先与默认安装根目录，可能因此报错并要求显式参数。遇到这种情况请改用上面的安装脚本卸载命令，不要手删文件或绕过校验。
+
 ## 修改方式
 
 systemd/OpenRC 部署时，修改服务实际加载的环境文件，而不是另开一个 shell `export` 后期待后台服务继承。

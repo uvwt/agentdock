@@ -41,6 +41,12 @@ Core 启动时会读取这些状态并生成实际进程环境。
 - 如果手工改了 `control-panel-settings.json`，旧 Core 不会自动重新读取，仍需重启实际 Core。
 - 提权模式可能由 Scheduled Task 启动 Core；标准模式可能由普通后台进程启动。不要用“杀掉一个同名进程”代替官方 service/control-panel 操作。
 
+## 安装脚本、更新与卸载边界
+
+- Windows 图形桌面由 Setup 安装，更新优先使用控制面板的 Update，升级保留任务、Skill、配置、连接模式和工作目录。不要运行 Unix `install.sh`，Windows 也没有 `--reconfigure`、`--purge-config`、`--purge-data` 这些 Unix 参数。
+- 自动化或无界面安装可使用 PowerShell 安装脚本（`install.ps1`，见文档站桌面高级设置）；它不替代控制面板的日常更新和连接设置入口，修改连接应在控制面板完成。
+- 卸载使用 **设置 → 应用 → 已安装的应用** 或开始菜单 **Uninstall AgentDock**。卸载程序会询问是否同时删除保留的 AgentDock 数据；`%USERPROFILE%\.agentdock` 和 `%USERPROFILE%\AgentDock` 如仍需要请先备份并保留。彻底删除不可恢复，不要手删程序文件或 DPAPI 文件来绕过卸载程序。
+
 ## 生效与验证
 
 优先通过控制面板执行保存/重启。默认安装下 CLI 会自动使用 `%LOCALAPPDATA%\AgentDock`：

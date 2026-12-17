@@ -42,7 +42,7 @@ NexusDock 不替代设备端 AgentDock：实际文件、命令、浏览器、Ski
 
 AgentDock 的用户文档独立维护在 [uvwt/agentdock-docs](https://github.com/uvwt/agentdock-docs)。安装、平台配置、部署、升级、工具和用户可见行为等说明应优先参考这里，而不是只依赖主仓库 README。
 
-在线文档：<https://docs.nexusdock.co/agentdock/>
+在线文档：<https://docs.nexusdock.co/>
 
 文档源码仓库：<https://github.com/uvwt/agentdock-docs>
 
@@ -80,6 +80,7 @@ AgentDock 主仓库的 `core-skills/` 只保留必须随 AgentDock 运行时一�
 - “配置文件在哪里”“这个配置怎么改”“改完为什么没生效”；
 - macOS、Windows、Linux、Docker、直接运行二进制之间的配置差异；
 - Core 的启动、停止、重启、健康检查和配置生效验证；
+- 查询状态、启停/重启、检查和执行更新、NexusDock 配对/状态、Tunnel、修改连接、保留数据卸载与彻底删除等日常命令（区分 CLI 与安装脚本，以及平台和版本差异）；
 - 浏览器、聊天卡片、端口、日志、OAuth 等运行配置的入口；
 - 发现本机已有 Codex、Claude、Grok 等 Coding Agent，补齐缺失 ACP Adapter，并把 ACP 正确接入 AgentDock；
 - 多台 AgentDock 设备中，确认应该修改哪一台设备的运行配置。
@@ -108,6 +109,19 @@ AgentDock Core 在启动时从**进程环境**读取运行配置。不同发行�
 4. 多设备之间的运行配置默认彼此独立。修改前先确认目标设备，不要假定一个设备的配置会同步到其他设备。
 
 常用运行配置和边界见 `references/configuration.md`。
+
+## 日常命令与平台边界
+
+回答日常运维问题前，先确认平台、安装方式、当前版本和实际路径。Unix 命令只适用于 Linux 与 macOS 命令行安装；Windows 和图形桌面（App/控制面板）不要套用 `install.sh` 参数或 `systemctl`。
+
+- 分清两套入口：`agentdock` 是已安装实例的 CLI；`install.sh` 负责安装、修复、重配和卸载。脚本能力随版本变化：当前 `main` 的脚本支持 `--reconfigure`，v1.2.0 正式版脚本没有（会报未知参数）。使用前用 `sh install.sh --help` 确认脚本能力，用 `agentdock <子命令> --help` 确认 CLI 能力。
+- 路径与权限：Linux 标准系统安装的程序在 `/opt/agentdock/bin/agentdock`，CLI 链接在 `/usr/local/bin/agentdock`（不在 PATH 时用完整路径），运行配置在 `/etc/agentdock`，状态和默认工作目录在 `/srv/agentdock`；服务、更新、配对等命令通常需要 `sudo`。macOS 命令行安装的默认 CLI 是 `~/.local/bin/agentdock`，运行配置在 `~/Library/Application Support/AgentDock`，状态和默认工作目录是 `~/.agentdock`、`~/AgentDock`。自定义目录或多实例加 `--runtime-root <dir>`（或 `AGENTDOCK_RUNTIME_ROOT`）；状态目录用 `--agentdock-home <dir>`。不要承诺无参数的安装路径发现对所有布局都有效。
+- 查询与启停/重启：Linux 用 `sudo systemctl status agentdock --no-pager` / `restart`（OpenRC 用 `sudo rc-service agentdock status|restart`）或 `sudo agentdock service status|restart`；macOS CLI 用 `~/.local/bin/agentdock service status|restart`。桌面客户端用控制面板或菜单栏。
+- 检查与执行更新：先 `sudo agentdock update --check`，再 `sudo agentdock update`（macOS CLI 去掉 sudo 并用完整路径）。更新保留任务、Skill、配置和工作目录；桌面用应用内更新，Windows 用控制面板更新。
+- NexusDock 配对/状态：标准 Linux 服务安装用 `sudo agentdock nexus pair --endpoint https://mcp.nexusdock.co --code '<一次性配对码>'`，再用 `sudo agentdock nexus status` 查询；重新配对必须用新配对码并会替换节点身份。
+- Tunnel：`sudo agentdock tunnel status`、`restart`、`regenerate`；`regenerate` 只更换临时公网地址并保留凭据。
+- 修改连接：已安装的 Unix 安装用支持 `--reconfigure` 的安装脚本；普通重跑已配置安装会保留当前设置、不会重新询问。`--reconfigure` 保留用户数据并重新询问 NexusDock/Tunnel，重新配对需新码替换节点身份，`--nexus none` 保留现有身份，`--tunnel none` 关闭 Tunnel；脚本不支持 `--reconfigure` 时按其 `--help` 中的显式 `--nexus`/`--tunnel` 参数修改。图形桌面和 Windows 在控制面板配置连接。
+- 卸载与彻底删除：Unix 上 `sh install.sh --uninstall` 移除程序/服务并保留用户数据（macOS CLI 会移除运行配置）；`--uninstall --purge-config` 额外删除运行配置文件（含凭据）；`--uninstall --purge-data` 还会删除用户状态和默认工作目录，不可恢复。`agentdock uninstall` 面向显式路径的高级布局；`agentdock uninstall --purge` 仅当前 `main` CLI 提供（v1.2.0 没有），从落盘状态找路径，在标准 Linux 布局可能失败并要求显式参数。彻底删除前必须提醒备份；不要建议手删文件或绕过校验。Windows/桌面使用系统或应用内卸载入口，不套用这些参数。详细命令见 `references/linux.md`、`references/macos.md`、`references/windows.md`。
 
 ## 标准处理流程
 

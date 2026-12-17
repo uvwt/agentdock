@@ -12,7 +12,7 @@
 
 <a href="https://trendshift.io/repositories/136526?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-136526" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/136526/daily?language=Go" alt="uvwt%2Fagentdock | Trendshift" width="250" height="55"/></a>
 
-[在线文档](https://docs.nexusdock.co/agentdock/) · [下载安装](https://www.nexusdock.co/download/) · [QQ群](https://qun.qq.com/universal-share/share?ac=1&authKey=Rp86bSzI7vqm87KoYlKawgsPZ440Ubhyezw6Qkgcn3JISwX3zXxsXkbS5598RrY5&busi_data=eyJncm91cENvZGUiOiIxMDgxMzM3MDE5IiwidG9rZW4iOiJ0Mlg1bUU1ZWtuZzF3SHJDT3pSaGsrOURIMlNYaXBlYllOUjNLZ1BUb1hzM2lJSTZjeVNldzU0ajl0SjRVZkx2IiwidWluIjoiMzIwMjA4ODAzMiJ9&data=W28mWvuqaLf_Fwnf0CgAJXuDs6l3A78V7AoWZnizPboCpKoQMzHzZ-UlluYo47U3tmIBHK2xIgWEVEJbTiGsPQ&svctype=4&tempid=h5_group_info)
+[在线文档](https://docs.nexusdock.co/) · [下载安装](https://www.nexusdock.co/download/) · [QQ群](https://qun.qq.com/universal-share/share?ac=1&authKey=Rp86bSzI7vqm87KoYlKawgsPZ440Ubhyezw6Qkgcn3JISwX3zXxsXkbS5598RrY5&busi_data=eyJncm91cENvZGUiOiIxMDgxMzM3MDE5IiwidG9rZW4iOiJ0Mlg1bUU1ZWtuZzF3SHJDT3pSaGsrOURIMlNYaXBlYllOUjNLZ1BUb1hzM2lJSTZjeVNldzU0ajl0SjRVZkx2IiwidWluIjoiMzIwMjA4ODAzMiJ9&data=W28mWvuqaLf_Fwnf0CgAJXuDs6l3A78V7AoWZnizPboCpKoQMzHzZ-UlluYo47U3tmIBHK2xIgWEVEJbTiGsPQ&svctype=4&tempid=h5_group_info)
 
 [![CI](https://github.com/uvwt/agentdock/actions/workflows/ci.yml/badge.svg)](https://github.com/uvwt/agentdock/actions/workflows/ci.yml)
 [![GitHub Release](https://img.shields.io/github/v/release/uvwt/agentdock?display_name=tag&logo=github)](https://github.com/uvwt/agentdock/releases)
@@ -66,21 +66,23 @@ AgentDock 是连接 AI 助手与真实设备的桥梁，让 AI 在你的电脑�
 
 普通用户直接使用正式安装包即可，不需要下载源码、安装 Go 或自己构建 AgentDock。
 
-完整步骤见 [安装 AgentDock](https://uvwt.github.io/agentdock-docs/zh-CN/docs/getting-started/install)。
+完整步骤见 [安装 AgentDock](https://docs.nexusdock.co/zh-CN/docs/getting-started/install)。
 
 
 | 平台 | 文档 |
 | --- | --- |
-| Docker | [Docker 快速部署](https://uvwt.github.io/agentdock-docs/zh-CN/docs/getting-started/docker) |
-| Linux | [Linux 自动安装](https://uvwt.github.io/agentdock-docs/zh-CN/docs/getting-started/linux) |
-| Linux / VPS | [systemd 部署](https://uvwt.github.io/agentdock-docs/zh-CN/docs/getting-started/vps) |
-| macOS | [macOS 安装](https://uvwt.github.io/agentdock-docs/zh-CN/docs/getting-started/macos) |
-| Windows | [Windows 图形安装程序](https://uvwt.github.io/agentdock-docs/zh-CN/docs/getting-started/windows) |
+| Docker | [Docker 快速部署](https://docs.nexusdock.co/zh-CN/docs/getting-started/docker) |
+| Linux | [Linux 自动安装](https://docs.nexusdock.co/zh-CN/docs/getting-started/linux) |
+| Linux / VPS | [Linux 服务器部署](https://docs.nexusdock.co/zh-CN/docs/operations/linux) |
+| macOS | [macOS 安装](https://docs.nexusdock.co/zh-CN/docs/getting-started/macos) |
+| Windows | [Windows 图形安装程序](https://docs.nexusdock.co/zh-CN/docs/getting-started/windows) |
 
 
 ### 连接设备
 
-Linux 或 macOS 命令行安装后，运行 `sh install.sh --reconfigure` 可重新选择 NexusDock 和 Cloudflare Tunnel，无需卸载，不清空用户数据。重新配对需要新配对码，会替换本地节点身份；`--nexus none` 跳过配对并保留原身份，`--tunnel none` 关闭隧道。显式参数优先；设置 `AGENTDOCK_NONINTERACTIVE=true` 时不提问，未指定的设置沿用现值。中断后带 `--reconfigure` 重跑，已使用的配对码需要换新。
+Linux 或 macOS 命令行安装后，用 `agentdock` 管理已安装的服务（Linux 用 root/sudo；macOS CLI 如果 `~/.local/bin` 不在 `PATH` 中请写 `~/.local/bin/agentdock`）：`agentdock service status` 或 `restart`，`agentdock update --check` 后再执行 `agentdock update`，`agentdock nexus pair --endpoint https://mcp.nexusdock.co --code <pairing-code>` 和 `agentdock nexus status`，以及 `agentdock tunnel status`。默认值、PATH 假设和退路见 [Linux 与服务器](https://docs.nexusdock.co/zh-CN/docs/operations/linux)。
+
+需要修改 NexusDock 或 Cloudflare Tunnel 设置但不想卸载或清空用户数据时，带 `--reconfigure` 重新运行安装脚本。v1.2.0 正式版安装脚本不包含 `--reconfigure`，该参数在当前 `main` 分支脚本中，使用前请先下载并检查 `--help`。普通重跑会保留当前设置、不会重新询问；重配会保留用户数据，重新配对需要新的一次性配对码并替换节点身份，`--nexus none` 跳过配对并保留现有身份，`--tunnel none` 关闭 Tunnel。完整步骤和平台差异见 [Linux 与服务器](https://docs.nexusdock.co/zh-CN/docs/operations/linux) 和 [桌面端高级设置](https://docs.nexusdock.co/zh-CN/docs/operations/desktop)。
 
 macOS 和 Windows 用户可在控制面板的**连接**页配对到官方远程服务：前往 [NexusDock 设备页](https://mcp.nexusdock.co/workspace/devices)获取配对码，输入后点击**连接**。也可以选择自托管服务。
 
@@ -115,34 +117,31 @@ AgentDock 使用 MCP Streamable HTTP。下面是本地连接的通用配置示�
 - **编程助手**：连接 Codex、Claude 等受支持的编程助手，在设备上开发项目。
 - **任务恢复**：保存进度和检查点，让长时间任务在中断后继续执行。
 
-配置与使用详情见[在线文档](https://docs.nexusdock.co/agentdock/)。
+配置与使用详情见[在线文档](https://docs.nexusdock.co/)。
 
 ## 命令行帮助
 
-每个子命令都支持 `--help`，帮助写到标准输出并以退出码 0 结束：
+每个子命令都支持 `--help`，帮助写到标准输出并以退出码 0 结束。请用你手头实际安装的二进制确认参数：
 
 ```bash
-agentdock --help          # 顶层服务参数与子命令总览
-agentdock install --help  # 安装参数，含高级/内部参数
+agentdock --help
 agentdock uninstall --help
 ```
 
 顶层服务参数用单横线（`-host`、`-port`、`-stdio`），子命令参数用双横线（`--install-root`）。这两套写法被启动脚本和安装脚本依赖，不能互换。
 
-只想卸载、不想再手填目录时直接执行：
-
-```bash
-agentdock uninstall --purge
-```
-
-路径从上次安装落盘的状态读取；读不到安装状态、或存在多份互相冲突的安装记录时会报错并提示显式传参，不会自动猜路径。安装脚本继续使用 `--install-root`、`--purge-data`、`--purge-config` 等原有参数，行为不变。
+卸载参数因工具、版本和平台而异。Unix 上带 `--uninstall` 重跑安装脚本会移除程序和服务、保留用户数据；`--purge-config` 还会删除运行配置，`--purge-data` 则会连同状态和默认工作目录一起删除。`agentdock uninstall` 是面向高级布局、需要显式路径的命令；`agentdock uninstall --purge` 仅当前 `main` 分支 CLI 提供（v1.2.0 没有），会读取落盘的安装路径，在标准 Linux 布局下可能停下来要求显式参数。彻底删除类操作不可恢复，执行前先备份并阅读文档。Windows 和桌面应用不使用这些 Unix 参数，请使用应用内或系统卸载入口。
 
 ## 运行目录
+
+桌面安装和直接运行二进制文件时默认使用：
 
 | 路径 | 用途 |
 | --- | --- |
 | `~/AgentDock` | 相对文件操作的默认工作目录 |
 | `~/.agentdock` | AgentDock 状态、配置、会话和扩展数据 |
+
+标准 Linux 系统安装使用 `/etc/agentdock` 保存运行配置，状态和默认工作目录位于 `/srv/agentdock`（`/srv/agentdock/.agentdock`、`/srv/agentdock/AgentDock`）。默认值和自定义路径参数见 [Linux 与服务器](https://docs.nexusdock.co/zh-CN/docs/operations/linux)。
 
 想支持项目或展示品牌？[联系维护者](mailto:t80980@gmail.com)。
 
@@ -156,7 +155,7 @@ agentdock uninstall --purge
 
 ## 相关链接
 
-- [Documentation](https://docs.nexusdock.co/agentdock/)
+- [Documentation](https://docs.nexusdock.co/)
 - [GitHub Releases](https://github.com/uvwt/agentdock/releases)
 - [Linux Do](https://linux.do/)
 
