@@ -133,16 +133,18 @@ func TestInstallWindowsUsesChecksumsDPAPIAndCurrentUserStartup(t *testing.T) {
 		"$health = $response.Content | ConvertFrom-Json",
 		"$health.ok -eq $true -and $versionMatches",
 		"$successes -ge 2",
-		"Wait-AgentDockHealth -HealthPort $Port -ExpectedVersion $payloadVersion",
-		"Wait-AgentDockHealth -HealthPort $Port -ExpectedVersion $existingActiveVersion",
+		"Wait-AgentDockHealth -HealthPort $resolvedListenPort -ExpectedVersion $payloadVersion",
+		"Wait-AgentDockHealth -HealthPort $rollbackListenPort -ExpectedVersion $existingActiveVersion",
 	} {
 		if !strings.Contains(script, want) {
 			t.Fatalf("install.ps1 missing %q", want)
 		}
 	}
 	for _, line := range strings.Split(script, "\n") {
-		if strings.TrimSpace(line) == "Wait-AgentDockHealth -HealthPort $Port" {
-			t.Fatal("every Windows health gate must pass the expected generation version")
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "Wait-AgentDockHealth -HealthPort") &&
+			!strings.Contains(trimmed, "-ExpectedVersion") {
+			t.Fatalf("every Windows health gate must pass the expected generation version: %q", line)
 		}
 	}
 	for _, forbidden := range []string{
@@ -281,7 +283,7 @@ func TestInstallWindowsUsesChecksumsDPAPIAndCurrentUserStartup(t *testing.T) {
 		t.Fatal("install abandon must run after real file/registry rollback")
 	}
 	rollbackServiceStart := strings.LastIndex(script, "& $destinationBinary service start --runtime-root $runtimeDir")
-	rollbackHealthWait := strings.LastIndex(script, "Wait-AgentDockHealth -HealthPort $Port")
+	rollbackHealthWait := strings.LastIndex(script, "Wait-AgentDockHealth -HealthPort $rollbackListenPort")
 	if rollbackServiceStart < rollbackRestore || rollbackHealthWait < rollbackServiceStart {
 		t.Fatal("Engine rollback must restore source Core health before the transaction is abandoned")
 	}
@@ -1383,5 +1385,87 @@ func TestWindowsSigningPinsConfiguredSelfSignedCertificate(t *testing.T) {
 		if strings.Contains(script, forbidden) {
 			t.Fatalf("sign-windows.ps1 must not modify Windows trust stores: %q", forbidden)
 		}
+	}
+}
+
+func TestInstallWindowsKeepsExistingPortUnlessCallerSpecifiesOne(t *testing.T) {
+	data, err := os.ReadFile("../install/install.ps1")
+	if err != nil {
+		t.Fatalf("read install.ps1: %v", err)
+	}
+	script := string(data)
+
+	// Regression for agentdock#285: omitting -Port must keep a custom port instead of
+	// silently rewriting it to 8765 while the Core keeps listening on the old one.
+	if !strings.Contains(script, "[int] $Port = 0,") {
+		t.Fatal("install.ps1 must treat an omitted -Port as unspecified instead of defaulting to 8765")
+	}
+	if strings.Contains(script, "[int] $Port = 8765,") {
+		t.Fatal("install.ps1 must not default -Port to 8765; that overwrites custom ports on upgrade")
+	}
+	if !strings.Contains(script, "if ($Port -ne 0 -and ($Port -lt 1 -or $Port -gt 65535)) {") {
+		t.Fatal("install.ps1 must only validate -Port when the caller supplied one")
+	}
+
+	// The engine keeps the existing port, so --port may only be forwarded explicitly.
+	if strings.Contains(script, "'--port', \"$Port\",") {
+		t.Fatal("install.ps1 must not forward a default port to the installer engine")
+	}
+	explicitPort := "@('--port', \"$Port\")"
+	if got := strings.Count(script, explicitPort); got != 1 {
+		t.Fatalf("install.ps1 must forward --port exactly once and only when specified; got %d", got)
+	}
+	guard := strings.Index(script, "if ($Port -ne 0) {")
+	portForward := strings.Index(script, explicitPort)
+	if guard < 0 || portForward < guard {
+		t.Fatal("install.ps1 must guard --port forwarding with an explicit -Port check")
+	}
+
+	// Health gates must probe the port the deployment actually listens on.
+	funcStart := strings.Index(script, "function Resolve-AgentDockListenPort {")
+	if funcStart < 0 {
+		t.Fatal("install.ps1 must resolve the effective Windows port before any health check")
+	}
+	funcEnd := strings.Index(script[funcStart:], "function Wait-AgentDockHealth {")
+	if funcEnd < 0 {
+		t.Fatal("Resolve-AgentDockListenPort must stay ahead of the health gate it feeds")
+	}
+	resolver := script[funcStart : funcStart+funcEnd]
+	if j := strings.Index(resolver, "Wait-AgentDockHealth"); j >= 0 {
+		t.Fatalf("Resolve-AgentDockListenPort must not call the health gate it feeds: %q", resolver[j:j+20])
+	}
+	settingsRead := strings.Index(resolver, "$settingsPath = Join-Path $RuntimeRoot 'control-panel-settings.json'")
+	manifestRead := strings.Index(resolver, "$manifestPath = Join-Path $RuntimeRoot 'runtime.json'")
+	if settingsRead < 0 || manifestRead < 0 || manifestRead < settingsRead {
+		t.Fatal("install.ps1 must read control-panel-settings.json before runtime.json, matching Core startup precedence")
+	}
+	for _, want := range []string{
+		"[int]::TryParse([string] $settings.port, [ref] $settingsPort)",
+		"[int]::TryParse([string] $manifest.port, [ref] $manifestPort)",
+		"return 8765",
+	} {
+		if !strings.Contains(resolver, want) {
+			t.Fatalf("port resolution must validate JSON ports and fall back to 8765; missing %q", want)
+		}
+	}
+
+	if got := strings.Count(script, "Wait-AgentDockHealth -HealthPort $resolvedListenPort"); got != 2 {
+		t.Fatalf("both post-upgrade health gates must use the resolved port; got %d", got)
+	}
+	if got := strings.Count(script, "Wait-AgentDockHealth -HealthPort $rollbackListenPort"); got != 2 {
+		t.Fatalf("both rollback health gates must use the port restored with the previous generation; got %d", got)
+	}
+	resolveBeforeRollback := strings.Index(script, "$rollbackListenPort = Resolve-AgentDockListenPort")
+	firstRollbackProbe := strings.Index(script, "Wait-AgentDockHealth -HealthPort $rollbackListenPort")
+	if resolveBeforeRollback < 0 || firstRollbackProbe < resolveBeforeRollback {
+		t.Fatal("install.ps1 must re-resolve the port after restoring the previous control panel and manifest")
+	}
+
+	// The reported address must describe the deployment, not the requested port.
+	if strings.Contains(script, "-LocalMCPUrl \"http://") {
+		t.Fatal("install result must not report the requested port; it must report the effective one")
+	}
+	if got := strings.Count(script, "-LocalMCPUrl $resultLocalMCPUrl"); got != 3 {
+		t.Fatalf("every install result write must use the effective local address; got %d", got)
 	}
 }
