@@ -155,10 +155,10 @@ func startInteractiveScheduledTaskNative(taskName, expectedUserSID string) error
 	if strings.TrimSpace(expectedUserSID) != "" {
 		expected, err := windowsUserSID(expectedUserSID)
 		if err != nil {
-			return err
+			return fmt.Errorf("解析预期用户身份 %q 失败: %w", expectedUserSID, err)
 		}
-		if !strings.EqualFold(taskSID, expected) {
-			return fmt.Errorf("Scheduled task '%s' belongs to SID %s, not expected SID %s.", taskName, taskSID, expected)
+		if err := compareTaskUserIdentity(taskName, taskSID, expected); err != nil {
+			return err
 		}
 	}
 	logonVar, err := invokeDispatch(principal, "LogonType", dispatchPropertyGet)
