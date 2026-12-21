@@ -33,6 +33,8 @@ const (
 	// stop 返回前的有界收尾窗口：这段时间内再看到启动迹象就重新发停止信号。
 	tunnelStopConfirmTimeout  = 5 * time.Second
 	tunnelStopConfirmInterval = 100 * time.Millisecond
+	// quick supervisor 观察停止信号的间隔；和 named 监控循环的轮询节奏保持一致。
+	quickTunnelStopPollInterval = 250 * time.Millisecond
 )
 
 func platformLaunchTunnel(ctx context.Context, runtimeRoot string) error {
@@ -101,7 +103,9 @@ func platformLaunchTunnel(ctx context.Context, runtimeRoot string) error {
 		}
 
 		startedAt := time.Now()
-		runErr := runCloudflaredOnce(ctx, runtime, logs)
+		runErr := runQuickTunnelRound(ctx, guard.stopRequested, func(runCtx context.Context) error {
+			return runCloudflaredOnce(runCtx, runtime, logs)
+		})
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -134,6 +138,41 @@ func platformLaunchTunnel(ctx context.Context, runtimeRoot string) error {
 			return nil
 		}
 	}
+}
+
+// runQuickTunnelRound 跑一轮 quick cloudflared，同时替 supervisor 盯着停止信号。
+// named 模式的监控循环会持续检查 stop 并取消子上下文；quick 模式没有这样的循环，
+// cloudflared 在跑的整段时间 supervisor 都阻塞在 Wait 上，看不到停止请求。结果 stop
+// 等到「启动进程退出」超时（10s）也等不到它退出。这里在每轮开始时启动观察者，发现
+// stop 就取消本轮上下文，让 cloudflared 结束、本轮尽快返回。
+func runQuickTunnelRound(ctx context.Context, stopRequested func() (bool, error), run func(context.Context) error) error {
+	roundCtx, cancelRound := context.WithCancelCause(ctx)
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		ticker := time.NewTicker(quickTunnelStopPollInterval)
+		defer ticker.Stop()
+		for {
+			stopped, err := stopRequested()
+			if err != nil {
+				cancelRound(err)
+				return
+			}
+			if stopped {
+				cancelRound(errTunnelManuallyStopped)
+				return
+			}
+			select {
+			case <-roundCtx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	runErr := run(roundCtx)
+	cancelRound(nil)
+	<-watchDone
+	return runErr
 }
 
 func runCloudflaredOnce(ctx context.Context, runtime tunnelRuntime, logs *processLogs) error {
