@@ -5,7 +5,6 @@ package desktopruntime
 import (
 	"fmt"
 	"strings"
-	"syscall"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -86,17 +85,6 @@ func activeConsoleSessionID() uint32 {
 	// 与上面的 WTS 查询 API 不同，这个入口实际由 kernel32.dll 导出。
 	// 使用 x/sys 的生成绑定，避免在这里重复维护易错的 DLL/符号映射。
 	return windows.WTSGetActiveConsoleSessionId()
-}
-
-func windowsUserSID(account string) (string, error) {
-	sid, _, _, err := syscall.LookupSID("", account)
-	if err != nil {
-		if parsed, parseErr := syscall.StringToSid(account); parseErr == nil {
-			return parsed.String()
-		}
-		return "", err
-	}
-	return sid.String()
 }
 
 func currentProcessSessionID() (int, error) {

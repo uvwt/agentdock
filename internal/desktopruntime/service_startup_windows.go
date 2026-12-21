@@ -20,7 +20,14 @@ import (
 
 const windowsRunKey = `Software\Microsoft\Windows\CurrentVersion\Run`
 
+// scheduledTaskXML 覆盖 AgentDock 需要的计划任务定义片段：开机启动开关与主体身份。
+// 主体身份必须在 XML 里读，不能只信 COM 的显示名：同名账户机器上 COM 会退回短名。
 type scheduledTaskXML struct {
+	XMLName    xml.Name `xml:"Task"`
+	Principals []struct {
+		UserIDs  []string `xml:"UserId"`
+		GroupIDs []string `xml:"GroupId"`
+	} `xml:"Principals>Principal"`
 	Settings struct {
 		Enabled *bool `xml:"Enabled"`
 	} `xml:"Settings"`
