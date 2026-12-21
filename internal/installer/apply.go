@@ -445,14 +445,13 @@ func activateWindows(ctx context.Context, request Request, staged stagedInstall)
 	startupValueName := request.StartupValueName
 	trayStartupValueName := request.TrayStartupValueName
 	channel := request.Channel
+	existingManifestPort := 0
 	// repair / 省略标志时必须保留已有 runtime.json，不能把 host/port/tunnel 重置成默认值。
 	if existing, err := desktopruntime.Load(filepath.Join(request.InstallRoot, "runtime.json")); err == nil {
 		if host == "" {
 			host = existing.Host
 		}
-		if port == 0 {
-			port = existing.Port
-		}
+		existingManifestPort = existing.Port
 		if tunnelMode == "" {
 			tunnelMode = existing.TunnelMode
 		}
@@ -481,6 +480,11 @@ func activateWindows(ctx context.Context, request Request, staged stagedInstall)
 			channel = existing.InstallChannel
 		}
 	}
+
+	// 端口优先级必须与 Core 启动时一致：显式 --port → 控制面板设置 → 已有清单 → 8765。
+	// 面板才是桌面端真正读取的端口来源，漏掉它会让升级在自定义端口机器上持续探错端口。
+	port = resolveWindowsInstallPort(request.Port, request.InstallRoot, existingManifestPort)
+
 	if privilege == "" {
 		privilege = "standard"
 	}
@@ -494,9 +498,6 @@ func activateWindows(ctx context.Context, request Request, staged stagedInstall)
 	trayStartupValueName = defaultString(trayStartupValueName, "AgentDockTray")
 	if host == "" {
 		host = "127.0.0.1"
-	}
-	if port == 0 {
-		port = 8765
 	}
 	if tunnelMode == "" {
 		tunnelMode = "none"
@@ -529,6 +530,12 @@ func activateWindows(ctx context.Context, request Request, staged stagedInstall)
 			// Installer trial 不得改写成 target committed，否则 shim 恢复只认识 update/transaction.json。
 			activeVersion = active.ActiveVersion
 		}
+	}
+
+	// 清单与面板必须指向同一端口：显式换端口时面板要跟着走，否则 Core 仍按面板里的
+	// 旧端口监听，安装器却按清单里的新端口探测，健康检查与回滚都会误判失败。
+	if err := syncWindowsControlPanelPort(request.InstallRoot, port); err != nil {
+		return activatedInstall{}, err
 	}
 
 	manifest := desktopruntime.Manifest{

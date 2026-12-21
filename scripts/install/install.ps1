@@ -8,7 +8,9 @@ param(
     [ValidateSet('legacy', 'preserve', 'enabled', 'disabled')]
     [string] $StartupMode = 'legacy',
     [switch] $ConfigurePublicAccess,
-    [int] $Port = 8765,
+    # $null means "not specified": the installer keeps the port the deployment already uses.
+    # An explicit value (including 0) is always validated, so 0 can never silently mean "default".
+    [Nullable[int]] $Port = $null,
     [string] $AuthToken = '',
     [ValidateSet('auto', 'none', 'quick', 'named')]
     [string] $TunnelMode = 'auto',
@@ -801,6 +803,47 @@ function Start-AgentDockTray {
     Start-Process -FilePath $BinaryPath -ArgumentList '--background' -WindowStyle Hidden | Out-Null
 }
 
+function Resolve-AgentDockListenPort {
+    param([string] $RuntimeRoot)
+
+    # Core applies the control panel settings on top of runtime.json, so health checks
+    # must follow the same precedence or they probe a port nobody listens on.
+    $settingsPath = Join-Path $RuntimeRoot 'control-panel-settings.json'
+    if (Test-Path -LiteralPath $settingsPath -PathType Leaf) {
+        try {
+            $settings = Get-Content -LiteralPath $settingsPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($null -ne $settings.PSObject.Properties['port']) {
+                $settingsPort = 0
+                if ([int]::TryParse([string] $settings.port, [ref] $settingsPort) -and
+                    $settingsPort -ge 1 -and $settingsPort -le 65535) {
+                    return $settingsPort
+                }
+            }
+        } catch {
+            # Fall back to the manifest when the control panel settings are unusable.
+        }
+    }
+
+    $manifestPath = Join-Path $RuntimeRoot 'runtime.json'
+    if (Test-Path -LiteralPath $manifestPath -PathType Leaf) {
+        try {
+            $manifest = Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+            if ($null -ne $manifest.PSObject.Properties['port']) {
+                $manifestPort = 0
+                if ([int]::TryParse([string] $manifest.port, [ref] $manifestPort) -and
+                    $manifestPort -ge 1 -and $manifestPort -le 65535) {
+                    return $manifestPort
+                }
+            }
+        } catch {
+            # Fall through to the default port when the manifest is unusable.
+        }
+    }
+
+    # Same default as the Core configuration, used for a fresh install.
+    return 8765
+}
+
 function Wait-AgentDockHealth {
     param(
         [int] $HealthPort,
@@ -925,6 +968,9 @@ $installWarningMessage = ''
 $installErrorCode = ''
 $resolvedTunnelMode = 'none'
 $existingInstallDetected = $false
+# The install result must point at the port the deployment actually listens on.
+# Keep it empty until the authoritative configuration has been read back.
+$resultLocalMCPUrl = ''
 $taskUser = $null
 $taskState = [pscustomobject]@{
     Eligible = $false
@@ -943,7 +989,7 @@ Write-InstallResult `
     -Success $false `
     -Message 'AgentDock installation is initializing.' `
     -InstalledVersion $installedVersion `
-    -LocalMCPUrl "http://127.0.0.1:$Port/mcp" `
+    -LocalMCPUrl $resultLocalMCPUrl `
     -PublicMCPUrl '' `
     -BearerToken '' `
     -OAuthLoginPassword '' `
@@ -955,7 +1001,9 @@ try {
     Add-Type -AssemblyName System.Security
     $setupRuntimeLauncherPath = Join-Path $PSScriptRoot 'launch-windows-process.ps1'
 
-    if ($Port -lt 1 -or $Port -gt 65535) {
+    # $null means the caller did not specify a port: keep the port of the existing deployment.
+    # Any explicit value must be valid, including an explicit 0.
+    if ($null -ne $Port -and ($Port -lt 1 -or $Port -gt 65535)) {
         throw 'Port must be between 1 and 65535.'
     }
     if ([string]::IsNullOrWhiteSpace($InstallDir)) {
@@ -972,7 +1020,7 @@ try {
         -Success $false `
         -Message $_.Exception.Message `
         -InstalledVersion $installedVersion `
-        -LocalMCPUrl "http://127.0.0.1:$Port/mcp" `
+        -LocalMCPUrl $resultLocalMCPUrl `
         -PublicMCPUrl '' `
         -BearerToken '' `
         -OAuthLoginPassword '' `
@@ -1639,7 +1687,6 @@ exit `$LASTEXITCODE
             '--install-root', $runtimeDir,
             '--payload-dir', $extractDir,
             '--host', '127.0.0.1',
-            '--port', "$Port",
             '--privilege-mode', $effectivePrivilegeMode,
             '--agentdock-home', $runtimeAgentDockHome,
             '--agentdock-default-dir', $runtimeAgentDockDefaultDir,
@@ -1648,6 +1695,10 @@ exit `$LASTEXITCODE
             '--channel', $InstallChannel,
             '--defer-commit'
         )
+        # Only forward --port when it was given; the engine keeps the existing port otherwise.
+        if ($null -ne $Port) {
+            $engineArgs += @('--port', "$Port")
+        }
         if ($effectivePrivilegeMode -eq 'elevated') {
             $engineArgs += @('--task-name', 'AgentDock')
         }
@@ -1692,7 +1743,10 @@ exit `$LASTEXITCODE
 
     $mustRestartExistingProcess = (-not $coreStartupEnabled) -and $processWasRunning
 
-    $localMCPUrl = "http://127.0.0.1:$Port/mcp"
+    # Read back the effective port: the engine now owns the manifest and control panel.
+    $resolvedListenPort = Resolve-AgentDockListenPort -RuntimeRoot $runtimeDir
+    $localMCPUrl = "http://$([System.Net.IPAddress]::Loopback):$resolvedListenPort/mcp"
+    $resultLocalMCPUrl = $localMCPUrl
     Write-Host 'Core Skills were installed by the Installer Engine.'
 
     # Immediate activation is a separate phase; only a fresh standard install may defer activation,
@@ -1721,7 +1775,7 @@ exit `$LASTEXITCODE
                     throw "AgentDock native service start failed with exit code $LASTEXITCODE."
                 }
             }
-            Wait-AgentDockHealth -HealthPort $Port -ExpectedVersion $payloadVersion
+            Wait-AgentDockHealth -HealthPort $resolvedListenPort -ExpectedVersion $payloadVersion
             $healthStatus = 'healthy'
 
         } elseif ($mustRestartExistingProcess) {
@@ -1736,7 +1790,7 @@ exit `$LASTEXITCODE
                     throw "AgentDock native service restart failed with exit code $LASTEXITCODE."
                 }
             }
-            Wait-AgentDockHealth -HealthPort $Port -ExpectedVersion $payloadVersion
+            Wait-AgentDockHealth -HealthPort $resolvedListenPort -ExpectedVersion $payloadVersion
             $healthStatus = 'healthy'
         }
 
@@ -2004,6 +2058,8 @@ exit `$LASTEXITCODE
             Start-AgentDockTask -AgentDockBinary $sourceBinary -ExpectedUserSid $taskUser.Sid
             $taskWillRestartAgentDock = $true
         }
+        # Rollback restored the old control panel and manifest, so resolve the port again.
+        $rollbackListenPort = Resolve-AgentDockListenPort -RuntimeRoot $runtimeDir
         if ($rollbackRequired -and $processWasRunning -and -not $taskWillRestartAgentDock) {
             if (Test-Path -LiteralPath $destinationBinary -PathType Leaf) {
                 # The Engine transaction has restored the committed source generation. Wait for the
@@ -2019,12 +2075,12 @@ exit `$LASTEXITCODE
                         throw "AgentDock rollback service start failed with exit code $LASTEXITCODE."
                     }
                 }
-                Wait-AgentDockHealth -HealthPort $Port -ExpectedVersion $existingActiveVersion
+                Wait-AgentDockHealth -HealthPort $rollbackListenPort -ExpectedVersion $existingActiveVersion
             } elseif (Test-Path -LiteralPath $launcherPath -PathType Leaf) {
                 Start-AgentDockLauncher -LauncherPath $launcherPath
             }
         } elseif ($taskWillRestartAgentDock) {
-            Wait-AgentDockHealth -HealthPort $Port -ExpectedVersion $existingActiveVersion
+            Wait-AgentDockHealth -HealthPort $rollbackListenPort -ExpectedVersion $existingActiveVersion
         }
         if ($rollbackRequired -and $trayProcessWasRunning -and (Test-Path -LiteralPath $destinationTrayBinary -PathType Leaf)) {
             Start-AgentDockTray -BinaryPath $destinationTrayBinary
@@ -2095,7 +2151,7 @@ exit `$LASTEXITCODE
         -Success $false `
         -Message $resultMessage `
         -InstalledVersion $installedVersion `
-        -LocalMCPUrl "http://127.0.0.1:$Port/mcp" `
+        -LocalMCPUrl $resultLocalMCPUrl `
         -PublicMCPUrl '' `
         -BearerToken '' `
         -OAuthLoginPassword '' `
