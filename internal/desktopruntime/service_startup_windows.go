@@ -18,7 +18,8 @@ import (
 	processcontrol "github.com/uvwt/agentdock/internal/process"
 )
 
-const windowsRunKey = `Software\Microsoft\Windows\CurrentVersion\Run`
+// 注册表路径只在测试里被替换成一次性测试键，生产始终是当前用户的 Run 键。
+var windowsRunKeyPath = `Software\Microsoft\Windows\CurrentVersion\Run`
 
 // scheduledTaskXML 覆盖 AgentDock 需要的计划任务定义片段：开机启动开关与主体身份。
 // 主体身份必须在 XML 里读，不能只信 COM 的显示名：同名账户机器上 COM 会退回短名。
@@ -159,7 +160,7 @@ func quoteWindowsArgument(value string) string {
 }
 
 func setRunValue(name, value string) error {
-	key, _, err := registry.CreateKey(registry.CURRENT_USER, windowsRunKey, registry.SET_VALUE)
+	key, _, err := registry.CreateKey(registry.CURRENT_USER, windowsRunKeyPath, registry.SET_VALUE)
 	if err != nil {
 		return fmt.Errorf("打开 Windows 开机启动注册表失败: %w", err)
 	}
@@ -171,7 +172,7 @@ func setRunValue(name, value string) error {
 }
 
 func removeRunValue(name string) error {
-	key, err := registry.OpenKey(registry.CURRENT_USER, windowsRunKey, registry.SET_VALUE)
+	key, err := registry.OpenKey(registry.CURRENT_USER, windowsRunKeyPath, registry.SET_VALUE)
 	if errors.Is(err, registry.ErrNotExist) {
 		return nil
 	}
@@ -185,8 +186,51 @@ func removeRunValue(name string) error {
 	return nil
 }
 
+// A second runtime root can share the default name, so retire only our entry.
+func removeRunValueIfMatches(name, command string) error {
+	key, err := registry.OpenKey(registry.CURRENT_USER, windowsRunKeyPath, registry.QUERY_VALUE|registry.SET_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer key.Close()
+	value, _, err := key.GetStringValue(name)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil
+	}
+	if err != nil || !strings.EqualFold(value, command) {
+		return err
+	}
+	err = key.DeleteValue(name)
+	if errors.Is(err, registry.ErrNotExist) {
+		return nil
+	}
+	return err
+}
+
+func readRunValue(name string) (string, error) {
+	key, err := registry.OpenKey(registry.CURRENT_USER, windowsRunKeyPath, registry.QUERY_VALUE)
+	if errors.Is(err, registry.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	defer key.Close()
+	value, _, err := key.GetStringValue(name)
+	if errors.Is(err, registry.ErrNotExist) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(value), nil
+}
+
 func runValuePresent(name string) (bool, error) {
-	key, err := registry.OpenKey(registry.CURRENT_USER, windowsRunKey, registry.QUERY_VALUE)
+	key, err := registry.OpenKey(registry.CURRENT_USER, windowsRunKeyPath, registry.QUERY_VALUE)
 	if errors.Is(err, registry.ErrNotExist) {
 		return false, nil
 	}

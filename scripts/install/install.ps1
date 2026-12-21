@@ -1122,6 +1122,7 @@ $managedRuntimeFiles = @(
     @{ Path = $credentialOwnerSidPath; Name = 'credential-owner-sid.txt' },
     @{ Path = $controlPanelSettingsPath; Name = 'control-panel-settings.json' },
     @{ Path = $runtimeManifestPath; Name = 'runtime.json' },
+    @{ Path = (Join-Path $runtimeDir 'named-tunnel-intent.txt'); Name = 'named-tunnel-intent.txt' },
     @{ Path = $desktopVersionPath; Name = 'desktop-version.txt' },
     @{ Path = $activeVersionPath; Name = 'active-version.json' },
     @{ Path = (Join-Path $runtimeDir 'update\transaction.json'); Name = 'update-transaction.json' },

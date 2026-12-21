@@ -306,12 +306,15 @@ function Assert-NamedRuntime {
         }
         Start-Sleep -Milliseconds 250
     } while ($true)
-    $tunnelStartupCommand = Get-ItemPropertyValue -LiteralPath $runKey -Name $cloudflaredStartupName
-    if (-not $tunnelStartupCommand.Contains($trayBinary) -or -not $tunnelStartupCommand.Contains('--start-tunnel')) {
-        throw "Named Tunnel startup entry is not native: $tunnelStartupCommand"
+    if (-not $tunnelStatus.startup_enabled) {
+        throw 'Core did not report automatic recovery for the running Named Tunnel.'
     }
-    if ($tunnelStartupCommand.Contains('powershell.exe')) {
-        throw 'Named Tunnel startup entry must not invoke PowerShell.'
+    $startupKey = Get-Item -LiteralPath $runKey -ErrorAction SilentlyContinue
+    $tunnelStartupCommand = if ($null -ne $startupKey) {
+        $startupKey.GetValue($cloudflaredStartupName)
+    }
+    if ($null -ne $tunnelStartupCommand -and $tunnelStartupCommand.Contains($runtimeDir)) {
+        throw 'A Core-managed Named Tunnel must not register a separate login command.'
     }
     Assert-NoTunnelTokenInProcessArguments -Tokens @($stableTunnelToken, $invalidTunnelToken)
 }
@@ -468,10 +471,31 @@ try {
         -ExpectedOAuthPasswordHash $oauthPasswordHash `
         -ExpectedOAuthSecretHash $oauthSecretHash
 
-    # A deliberately stopped Tunnel must stay stopped even when autostart is enabled.
+    # Kill only the isolated supervisor. The same Core must relaunch it and its child.
+    $healthPath = Join-Path $runtimeDir 'tunnel-health.json'
+    $before = Get-Content -LiteralPath $healthPath -Raw | ConvertFrom-Json
+    $corePid = @(Get-ProcessIdsByPath -ProcessName 'agentdock-core' -BinaryPath (Join-Path $runtimeDir "versions\$sourceVersion\agentdock-core.exe") | Where-Object { $_ -ne $before.supervisor_pid })
+    if ($corePid.Count -ne 1) { throw 'Expected one isolated Core before supervisor exit.' }
+    $supervisor = Get-Process -Id $before.supervisor_pid -ErrorAction Stop
+    if (-not [string]::Equals($supervisor.Path, (Join-Path $runtimeDir "versions\$sourceVersion\agentdock-core.exe"), [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Supervisor PID does not belong to the isolated installation.'
+    }
+    Stop-Process -InputObject $supervisor -Force
+    $deadline = [DateTime]::UtcNow.AddSeconds(25)
+    do {
+        Start-Sleep -Milliseconds 250
+        $after = Get-Content -LiteralPath $healthPath -Raw -ErrorAction SilentlyContinue | ConvertFrom-Json
+        if ($null -ne $after -and $after.supervisor_pid -ne $before.supervisor_pid -and $after.ready_connections -gt 0) { break }
+        if ([DateTime]::UtcNow -ge $deadline) { throw 'Core did not recover the exited Named Tunnel supervisor.' }
+    } while ($true)
+    if (-not (Get-Process -Id $corePid[0] -ErrorAction SilentlyContinue)) { throw 'Core restarted while recovering the supervisor.' }
+    Assert-NamedRuntime -ExpectedVersion $sourceVersion -ExpectedTokenHash $tokenHash -ExpectedAuthHash $authHash -ExpectedOAuthPasswordHash $oauthPasswordHash -ExpectedOAuthSecretHash $oauthSecretHash
+
+    # A deliberately stopped Tunnel must stay stopped even across repair and Core restart.
     & $agentDockBinary tunnel stop --runtime-root $runtimeDir
     if ($LASTEXITCODE -ne 0) { throw 'Could not stop the isolated Named Tunnel.' }
     Invoke-Installer -Archive $sourcePayload.Archive -Checksum $sourcePayload.Checksum
+    Start-Sleep -Seconds 6
     $stoppedTunnel = (& $agentDockBinary tunnel status --runtime-root $runtimeDir | ConvertFrom-Json)
     if ($stoppedTunnel.running) { throw 'Repair unexpectedly started a deliberately stopped Tunnel.' }
     & $agentDockBinary tunnel start --runtime-root $runtimeDir

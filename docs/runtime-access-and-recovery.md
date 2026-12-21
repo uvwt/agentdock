@@ -20,7 +20,7 @@
 
 ## Windows 固定域名 Cloudflare Tunnel
 
-固定域名（Named Tunnel）的连接恢复由已有 Tunnel supervisor 统一管理。控制面板、托盘和 CLI 读取同一份本机健康快照，状态查询不会启动、停止或重新配置隧道。
+固定域名（Named Tunnel）的连接恢复由 Tunnel supervisor 管理，Core 负责启动和恢复 supervisor。控制面板、托盘和 CLI 读取同一份本机健康快照，状态查询不会启动、停止或重新配置隧道。
 
 - 每 5 秒检查活动网卡、IP、DNS、接口度量、网关及 IPv4 默认/分流默认路由；网络变化只触发检查，健康连接继续运行。持续变化期间至少等待 3 秒稳定。
 - supervisor 为 cloudflared 显式分配回环指标端口，并核对监听 PID。以 `/ready` 的活动连接作为连接证据；历史注册日志和单纯进程存在不代表当前就绪。快照超过 20 秒、所属 supervisor 已退出或子进程路径不匹配时，状态不可用，不报 ready。
@@ -29,6 +29,8 @@
 - 重建时重新读取 component、Token 和当前 DNS。从当前活动接口中按 IPv4 接口度量选择优先接口的解析器，通过 cloudflared `--dns-resolver-addrs` 重新查询，避开上一套 VPN 遗留的 Windows 解析缓存。显式 `TUNNEL_DNS_RESOLVER_ADDRS` 配置优先；没有可用解析器时采用系统默认解析。需要企业 NRPT/加密 DNS 等特殊解析策略时，应显式配置适用解析器并验证。
 - 协议默认采用 cloudflared `auto`，显式 `TUNNEL_TRANSPORT_PROTOCOL` 配置优先。恢复退避从 5 秒增长至 1 分钟并加入抖动；滚动 5 分钟内最多启动 3 个子进程，超额等待窗口释放。活动连接连续健康 2 分钟后重置预算。网络恢复时如果处于冷却窗口，仍遵守该窗口。
 - 主动停止会取消健康请求、子进程和重试等待；同一安装目录继续由原有 mutex 保证单个 supervisor。退出时清除健康快照，后台不会在停止后自行恢复。
+- Core 每 5 秒查看固定域名隧道的运行意图与 supervisor 状态。异常退出或同一进程的健康快照停更 60 秒时，确认进程归属，回收旧实例和孤立的组件进程，再按 5–60 秒退避恢复。快照持续更新时，即使公网不可达，也由原 supervisor 负责重连。
+- 固定域名隧道的自动启动由 Core 执行，不再注册独立的登录启动项。主动停止跨 Core 重启和安装修复保持生效。临时域名的启动方式不变。安装与更新事务持有各自既有的锁时，Core 暂缓启动 supervisor。提权模式下，隧道使用安装用户的普通令牌。Windows 未启用 UAC、只有一个用户令牌时，沿用该令牌。Core 加载的 MCP 和 OAuth 凭据不会传给隧道。
 
 状态包括 `connecting`、`connected`、`reconnecting`、`waiting_network`、`origin_unhealthy`、`public_unreachable`、`stopped` 和 `unknown`。CLI 保留 `running`、`ready`、`public_url`，增量返回 `connection_state`、`ready_connections`、`origin_healthy`、`public_checked`、`public_reachable`、`recovery_count`、`recovery_reason`。`ready` 要求当前 cloudflared 有连接且本地 Core 健康；公网验证结果独立返回。
 

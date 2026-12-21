@@ -13,9 +13,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 
+	"github.com/uvwt/agentdock/internal/fs/processlock"
 	processcontrol "github.com/uvwt/agentdock/internal/process"
 )
 
@@ -26,6 +28,13 @@ const (
 	// ready 文件仍然最后写入，不能为了缩短等待而提前暴露尚未被 Core 采用的公网地址。
 	quickTunnelStartTimeout = 2*quickTunnelProvisionAttemptTimeout + tunnelRetryInitialDelay + WindowsCoreStartTimeout + 10*time.Second
 	namedTunnelStartTimeout = 45 * time.Second
+	// stop 需要等刚拉起、还没初始化完的 supervisor 看到停止信号并退出。
+	tunnelSupervisorStopTimeout = 10 * time.Second
+	// stop 返回前的有界收尾窗口：这段时间内再看到启动迹象就重新发停止信号。
+	tunnelStopConfirmTimeout  = 5 * time.Second
+	tunnelStopConfirmInterval = 100 * time.Millisecond
+	// quick supervisor 观察停止信号的间隔；和 named 监控循环的轮询节奏保持一致。
+	quickTunnelStopPollInterval = 250 * time.Millisecond
 )
 
 func platformLaunchTunnel(ctx context.Context, runtimeRoot string) error {
@@ -45,9 +54,13 @@ func platformLaunchTunnel(ctx context.Context, runtimeRoot string) error {
 		return err
 	}
 
-	guard, err := acquireTunnelSupervisor(runtime.root)
+	guard, stale, err := enterTunnelSupervisor(runtime.root)
 	if err != nil {
 		return err
+	}
+	if stale {
+		// stop 抢在这个进程创建之后、初始化之前到达：直接退出，不能迟到拉起 cloudflared。
+		return nil
 	}
 	if guard == nil {
 		// 已有同一 runtime root 的 supervisor；重复 launch 静默退出，由现有实例继续持有 Tunnel。
@@ -90,7 +103,9 @@ func platformLaunchTunnel(ctx context.Context, runtimeRoot string) error {
 		}
 
 		startedAt := time.Now()
-		runErr := runCloudflaredOnce(ctx, runtime, logs)
+		runErr := runQuickTunnelRound(ctx, guard.stopRequested, func(runCtx context.Context) error {
+			return runCloudflaredOnce(runCtx, runtime, logs)
+		})
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -123,6 +138,41 @@ func platformLaunchTunnel(ctx context.Context, runtimeRoot string) error {
 			return nil
 		}
 	}
+}
+
+// runQuickTunnelRound 跑一轮 quick cloudflared，同时替 supervisor 盯着停止信号。
+// named 模式的监控循环会持续检查 stop 并取消子上下文；quick 模式没有这样的循环，
+// cloudflared 在跑的整段时间 supervisor 都阻塞在 Wait 上，看不到停止请求。结果 stop
+// 等到「启动进程退出」超时（10s）也等不到它退出。这里在每轮开始时启动观察者，发现
+// stop 就取消本轮上下文，让 cloudflared 结束、本轮尽快返回。
+func runQuickTunnelRound(ctx context.Context, stopRequested func() (bool, error), run func(context.Context) error) error {
+	roundCtx, cancelRound := context.WithCancelCause(ctx)
+	watchDone := make(chan struct{})
+	go func() {
+		defer close(watchDone)
+		ticker := time.NewTicker(quickTunnelStopPollInterval)
+		defer ticker.Stop()
+		for {
+			stopped, err := stopRequested()
+			if err != nil {
+				cancelRound(err)
+				return
+			}
+			if stopped {
+				cancelRound(errTunnelManuallyStopped)
+				return
+			}
+			select {
+			case <-roundCtx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	runErr := run(roundCtx)
+	cancelRound(nil)
+	<-watchDone
+	return runErr
 }
 
 func runCloudflaredOnce(ctx context.Context, runtime tunnelRuntime, logs *processLogs) error {
@@ -162,6 +212,8 @@ func runCloudflaredOnce(ctx context.Context, runtime tunnelRuntime, logs *proces
 }
 
 func platformTunnelStatus(ctx context.Context, runtimeRoot string) (TunnelStatus, error) {
+	// 状态查询保持只读：旧版 Run 启动项由 namedTunnelIntent 实时计算，落盘迁移交给
+	// Core 恢复循环和启动流程，在确认没有安装/更新事务后才做。
 	runtime, err := loadTunnelRuntime(ctx, runtimeRoot)
 	if err != nil {
 		return TunnelStatus{}, err
@@ -175,7 +227,7 @@ func platformTunnelStatus(ctx context.Context, runtimeRoot string) (TunnelStatus
 			return TunnelStatus{}, err
 		}
 	}
-	startupEnabled, err := tunnelAutostartEnabled(runtime.manifest)
+	startupEnabled, err := tunnelAutostartEnabled(runtime)
 	if err != nil {
 		return TunnelStatus{}, fmt.Errorf("读取 Tunnel 开机启动状态失败: %w", err)
 	}
@@ -211,19 +263,61 @@ func platformTunnelStatus(ctx context.Context, runtimeRoot string) (TunnelStatus
 	return status, nil
 }
 
+// tunnelActive 判断隧道现在是否真的在运行。Named Tunnel 以 supervisor 是否存活为准：
+// 它正在退避重试时 cloudflared 进程可能是空的，但隧道仍然归它管，不能当成已停止。
+func tunnelActive(runtime tunnelRuntime) (bool, error) {
+	if runtime.mode == "none" {
+		return false, nil
+	}
+	if runtime.mode == "named" {
+		owner, err := activeTunnelSupervisorPIDForRuntime(runtime.root, runtime.manifest)
+		if err != nil {
+			return false, err
+		}
+		if owner != 0 {
+			return true, nil
+		}
+	}
+	binary := strings.TrimSpace(runtime.manifest.CloudflaredBinary)
+	if binary == "" {
+		binary = cloudflaredComponentStatus(runtime.root).Path
+	}
+	if binary == "" {
+		return false, nil
+	}
+	return processRunningAtPath(binary)
+}
+
 func platformTunnelAction(ctx context.Context, runtimeRoot, action string) error {
+	lease, err := processlock.Acquire(ctx, tunnelOperationLockPath(runtimeRoot))
+	if err != nil {
+		return err
+	}
+	defer lease.Release()
 	runtime, err := loadTunnelRuntime(ctx, runtimeRoot)
 	if err != nil {
 		return err
 	}
 	switch action {
 	case "start":
+		// 只有用户主动启动（托盘、CLI）才会改动运行意图；stop 走 pauseNamedTunnel。
+		if err := prepareNamedTunnelUserStart(runtime); err != nil {
+			return err
+		}
 		return startTunnel(ctx, runtime)
 	case "stop":
+		if runtime.mode == "named" {
+			if err := pauseNamedTunnel(runtime); err != nil {
+				return err
+			}
+		}
 		return stopTunnel(ctx, runtime)
 	case "restart":
 		if runtime.mode == "quick" {
 			return regenerateQuickTunnel(ctx, runtime)
+		}
+		if err := prepareNamedTunnelUserStart(runtime); err != nil {
+			return err
 		}
 		if err := stopTunnel(ctx, runtime); err != nil {
 			return err
@@ -237,6 +331,32 @@ func platformTunnelAction(ctx context.Context, runtimeRoot, action string) error
 	default:
 		return fmt.Errorf("不支持的 Tunnel 操作：%s", action)
 	}
+}
+
+// QuiesceWindowsTunnel stops the running processes during an update. The
+// arbiter holds the update lock until commit or rollback, so Core waits.
+func QuiesceWindowsTunnel(ctx context.Context, runtimeRoot string) error {
+	lease, err := processlock.Acquire(ctx, tunnelOperationLockPath(runtimeRoot))
+	if err != nil {
+		return err
+	}
+	defer lease.Release()
+	runtime, err := loadTunnelRuntime(ctx, runtimeRoot)
+	if err != nil {
+		return err
+	}
+	return stopTunnel(ctx, runtime)
+}
+
+func pauseNamedTunnel(runtime tunnelRuntime) error {
+	intent, err := readNamedTunnelIntent(runtime)
+	if err != nil || intent == tunnelRunDisabled {
+		return err
+	}
+	if err := writeNamedTunnelIntent(runtime, tunnelRunStopped); err != nil {
+		return err
+	}
+	return retireNamedTunnelRunValue(runtime)
 }
 
 type tunnelLogCursors struct {
@@ -265,6 +385,9 @@ func startTunnel(ctx context.Context, runtime tunnelRuntime) error {
 			return err
 		}
 	}
+	// 这里只负责把进程拉起来，不改用户的运行意图：保存配置、回滚、Core 重启和升级恢复
+	// 都会走到这里，它们不能把手动停止的隧道重新变成开启。显式启动的意图在
+	// platformTunnelAction 里单独处理。
 
 	running, err := processRunningAtPath(runtime.manifest.CloudflaredBinary)
 	if err != nil {
@@ -330,8 +453,14 @@ func startTunnel(ctx context.Context, runtime tunnelRuntime) error {
 	return waitNamedTunnelReady(ctx, runtime, namedLogCursors, namedTunnelStartTimeout)
 }
 
+// stopTunnel 的顺序是：先落下停止信号（事件还不存在时也要建出来并置位），再等刚拉起、
+// 可能还没建好 mutex/stop event 的 supervisor 自行退出，最后收掉 cloudflared 并做有界确认。
+// 这几步都不能省：少等一步就会在启动窗口里误报停止成功，随后迟到进程又把 cloudflared 拉起。
 func stopTunnel(ctx context.Context, runtime tunnelRuntime) error {
 	if err := signalTunnelSupervisorStop(runtime.root); err != nil {
+		return err
+	}
+	if err := waitTunnelSupervisorLaunchExit(ctx, runtime, tunnelSupervisorStopTimeout); err != nil {
 		return err
 	}
 	for _, path := range cloudflaredStopCandidates(runtime) {
@@ -342,7 +471,53 @@ func stopTunnel(ctx context.Context, runtime tunnelRuntime) error {
 	if err := waitTunnelSupervisorStopped(ctx, runtime.root, 15*time.Second); err != nil {
 		return err
 	}
-	return nil
+	return confirmTunnelStopped(ctx, runtime)
+}
+
+// confirmTunnelStopped 有界确认停止结果：返回成功后不能再有 supervisor 或 cloudflared。
+// 收尾窗口内一旦又看到启动迹象，就重新发停止信号并继续等，直到确认干净或超时失败。
+func confirmTunnelStopped(ctx context.Context, runtime tunnelRuntime) error {
+	deadline := time.Now().Add(tunnelStopConfirmTimeout)
+	for {
+		owner, ownerErr := activeTunnelSupervisorPIDForRuntime(runtime.root, runtime.manifest)
+		cloudflaredRunning := false
+		for _, path := range cloudflaredStopCandidates(runtime) {
+			running, err := processRunningAtPath(path)
+			if err != nil {
+				return err
+			}
+			if running {
+				cloudflaredRunning = true
+				break
+			}
+		}
+		if ownerErr == nil && owner == 0 && !cloudflaredRunning {
+			return nil
+		}
+		if time.Now().After(deadline) {
+			switch {
+			case ownerErr != nil:
+				return fmt.Errorf("停止后仍读取到 Tunnel supervisor 状态: %w", ownerErr)
+			case owner != 0:
+				return fmt.Errorf("停止后 Tunnel supervisor %d 仍然存活", owner)
+			default:
+				return errors.New("停止后仍有 cloudflared 进程存活")
+			}
+		}
+		if err := signalTunnelSupervisorStop(runtime.root); err != nil {
+			return err
+		}
+		for _, path := range cloudflaredStopCandidates(runtime) {
+			if err := StopBinaryProcesses(ctx, path, 5*time.Second); err != nil {
+				return fmt.Errorf("停止 cloudflared 失败 (%s): %w", path, err)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(tunnelStopConfirmInterval):
+		}
+	}
 }
 
 func regenerateQuickTunnel(ctx context.Context, runtime tunnelRuntime) error {
@@ -375,13 +550,65 @@ func launchCloudflared(runtime tunnelRuntime) error {
 		CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.DETACHED_PROCESS,
 	}
 	processcontrol.Configure(command)
+	// 拉起前清掉上一轮遗留的停止信号和持久停止标记，作为这一代 supervisor 的启动凭据；
+	// 如果 stop 在进程创建之后、初始化之前到达，它会重新落下标记并被 supervisor 看到。
+	if err := resetTunnelSupervisorStop(runtime.root); err != nil {
+		return err
+	}
+	if err := clearTunnelSupervisorStopMarker(runtime.root); err != nil {
+		return err
+	}
+	if runtime.mode == "named" {
+		// Core 可能以管理员身份运行。隧道保持安装用户的普通权限，
+		// 也不继承 Core 已加载的 MCP 和 OAuth 凭据。
+		command.Env = os.Environ()
+		for _, name := range managedCoreEnvironment {
+			command.Env = environmentWithout(command.Env, name)
+		}
+		command.Env = environmentWithout(command.Env, "TUNNEL_TOKEN")
+		userToken, err := namedTunnelUserToken()
+		if err != nil {
+			return err
+		}
+		if userToken != 0 {
+			defer userToken.Close()
+			command.SysProcAttr.Token = syscall.Token(userToken)
+		}
+	}
 	if err := command.Start(); err != nil {
 		return fmt.Errorf("启动 cloudflared 监督进程失败: %w", err)
+	}
+	if err := recordTunnelSupervisorLaunch(runtime.root, command.Process.Pid); err != nil {
+		_ = command.Process.Kill()
+		return err
 	}
 	if err := command.Process.Release(); err != nil {
 		return fmt.Errorf("释放 cloudflared 监督进程句柄失败: %w", err)
 	}
 	return nil
+}
+
+func namedTunnelUserToken() (windows.Token, error) {
+	// TokenElevationTypeFull 表示存在一对 UAC 令牌。Default 账号只有一个
+	// 令牌，原登录启动项也是以同一令牌运行。
+	const tokenElevationTypeFull = 2
+	token := windows.GetCurrentProcessToken()
+	var kind, length uint32
+	if err := windows.GetTokenInformation(token, windows.TokenElevationType, (*byte)(unsafe.Pointer(&kind)), uint32(unsafe.Sizeof(kind)), &length); err != nil {
+		return 0, fmt.Errorf("读取隧道启动令牌类型失败: %w", err)
+	}
+	if kind != tokenElevationTypeFull {
+		return 0, nil
+	}
+	userToken, err := token.GetLinkedToken()
+	if err != nil {
+		return 0, fmt.Errorf("获取隧道的普通权限用户令牌失败: %w", err)
+	}
+	if userToken.IsElevated() {
+		_ = userToken.Close()
+		return 0, errors.New("无法以普通权限启动固定域名隧道")
+	}
+	return userToken, nil
 }
 
 func cloudflaredCommand(ctx context.Context, runtime tunnelRuntime) (*exec.Cmd, error) {
