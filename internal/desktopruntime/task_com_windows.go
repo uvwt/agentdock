@@ -141,14 +141,16 @@ func startInteractiveScheduledTaskNative(taskName, expectedUserSID string) error
 	}
 	defer releaseDispatch(principal)
 
-	userVar, err := invokeDispatch(principal, "UserId", dispatchPropertyGet)
+	// 主体身份以注册定义中的 XML 为准。COM 的 Principal.UserId 只在显示层面
+	// 可信：同名账户机器上它会退回短名，短名再解析会落到域对象，得到永远匹配不到
+	// 交互会话的 SID。XML 保留注册时写入的权威身份（桌面端写 SID，安装器垫片写限定名）。
+	xmlVar, err := invokeDispatch(task, "Xml", dispatchPropertyGet)
 	if err != nil {
-		return err
+		return fmt.Errorf("读取计划任务 %s 的注册定义失败: %w", taskName, err)
 	}
-	taskUser := strings.TrimSpace(variantString(userVar))
-	taskSID, err := windowsUserSID(taskUser)
+	taskSID, err := scheduledTaskUserSID(variantString(xmlVar))
 	if err != nil {
-		return fmt.Errorf("resolve scheduled-task user %s: %w", taskUser, err)
+		return fmt.Errorf("解析计划任务 %s 的主体身份失败: %w", taskName, err)
 	}
 	if strings.TrimSpace(expectedUserSID) != "" {
 		expected, err := windowsUserSID(expectedUserSID)
