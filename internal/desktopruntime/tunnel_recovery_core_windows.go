@@ -58,7 +58,7 @@ func (w *namedTunnelCoreWatch) check(ctx context.Context, root string, now time.
 	if err != nil || runtime.mode != "named" {
 		return err
 	}
-	intent, err := readNamedTunnelIntent(runtime)
+	intent, err := namedTunnelIntent(runtime)
 	if err != nil || intent != tunnelRunEnabled {
 		return err
 	}
@@ -81,27 +81,11 @@ func (w *namedTunnelCoreWatch) check(ctx context.Context, root string, now time.
 
 	// 使用安装器和更新器已有的进程锁。Core 启动期间允许 trial 提供健康检查，
 	// 但只有提交后的 generation 才能启动隧道。
-	install, acquired, err := processlock.TryAcquire(filepath.Join(root, "install", "transaction.lock"))
-	if err != nil || !acquired {
+	releaseGuard, ok, err := acquireTunnelTransactionGuard(root)
+	if err != nil || !ok {
 		return err
 	}
-	defer install.Release()
-	update, acquired, err := processlock.TryAcquire(filepath.Join(root, "update", "transaction.lock"))
-	if err != nil || !acquired {
-		return err
-	}
-	defer update.Release()
-	store, err := updateengine.NewStore(root)
-	if err != nil {
-		return err
-	}
-	active, err := store.ReadActive()
-	if errors.Is(err, os.ErrNotExist) || (err == nil && active.State != updateengine.StateCommitted) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
+	defer releaseGuard()
 	lease, acquired, err := processlock.TryAcquire(tunnelOperationLockPath(root))
 	if err != nil || !acquired {
 		return err
@@ -111,6 +95,10 @@ func (w *namedTunnelCoreWatch) check(ctx context.Context, root string, now time.
 	// 和 configure / stop / start 串行，防止刚被关闭的隧道被旧状态重新拉起。
 	runtime, err = loadTunnelRuntime(ctx, root)
 	if err != nil || runtime.mode != "named" || ctx.Err() != nil {
+		return err
+	}
+	// 事务已经提交且当前独占，是唯一适合把旧版 Run 启动项迁移成意图文件的时机。
+	if err := migrateLegacyNamedTunnelStartup(runtime); err != nil {
 		return err
 	}
 	intent, err = readNamedTunnelIntent(runtime)
@@ -132,6 +120,43 @@ func (w *namedTunnelCoreWatch) check(ctx context.Context, root string, now time.
 		}
 	}
 	return w.launch(ctx, runtime)
+}
+
+// acquireTunnelTransactionGuard 拿安装、更新事务锁，并确认当前 active generation 已提交。
+// 事务进行中或 generation 还没提交时返回 ok=false：这期间既不能启动隧道，也不能把旧版
+// Run 启动项迁移成意图文件，否则更新回滚回旧版本后就丢了开机自启。
+func acquireTunnelTransactionGuard(root string) (release func(), ok bool, err error) {
+	install, acquired, err := processlock.TryAcquire(filepath.Join(root, "install", "transaction.lock"))
+	if err != nil || !acquired {
+		return nil, false, err
+	}
+	update, acquired, err := processlock.TryAcquire(filepath.Join(root, "update", "transaction.lock"))
+	if err != nil || !acquired {
+		_ = install.Release()
+		return nil, false, err
+	}
+	release = func() {
+		_ = update.Release()
+		_ = install.Release()
+	}
+	store, err := updateengine.NewStore(root)
+	if err != nil {
+		release()
+		return nil, false, err
+	}
+	active, err := store.ReadActive()
+	if errors.Is(err, os.ErrNotExist) {
+		return release, true, nil
+	}
+	if err != nil {
+		release()
+		return nil, false, err
+	}
+	if active.State != updateengine.StateCommitted {
+		release()
+		return nil, false, nil
+	}
+	return release, true, nil
 }
 
 func namedTunnelSupervisorStalled(root string, pid uint32, now, firstSeen time.Time) bool {

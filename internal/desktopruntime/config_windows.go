@@ -12,6 +12,7 @@ import (
 
 	agentconfig "github.com/uvwt/agentdock/internal/config"
 	"github.com/uvwt/agentdock/internal/fs/atomicfile"
+	"github.com/uvwt/agentdock/internal/fs/processlock"
 	toolbrowser "github.com/uvwt/agentdock/internal/tool/browser"
 )
 
@@ -64,6 +65,13 @@ func platformUpdateConfig(ctx context.Context, request ConfigUpdateRequest) erro
 			return fmt.Errorf("未检测到受支持的 Chrome、Chromium 或 Microsoft Edge，且未配置外部 CDP: %w", err)
 		}
 	}
+	// 保存设置会重写配置文件、重启 Core 并可能重启隧道，整个过程必须和 configure /
+	// start / stop 串行，否则中途的 stop 或 start 会踩到半保存状态。
+	lease, err := processlock.Acquire(ctx, tunnelOperationLockPath(request.RuntimeRoot))
+	if err != nil {
+		return err
+	}
+	defer lease.Release()
 	runtime, err := loadTunnelRuntime(ctx, request.RuntimeRoot)
 	if err != nil {
 		return err
@@ -108,6 +116,12 @@ func platformUpdateConfig(ctx context.Context, request ConfigUpdateRequest) erro
 		snapshots = append(snapshots, snapshot)
 	}
 
+	// 记住保存前隧道是否真的在运行：只有本来就在运行的隧道才在 Core 重启后恢复，
+	// 用户手动停掉的不能因为保存一次设置或回滚就重新开放公网入口。
+	tunnelWasActive, err := tunnelActive(runtime)
+	if err != nil {
+		return err
+	}
 	if err := stopTunnel(ctx, runtime); err != nil {
 		return err
 	}
@@ -116,9 +130,8 @@ func platformUpdateConfig(ctx context.Context, request ConfigUpdateRequest) erro
 		oldRuntime, loadErr := loadTunnelRuntime(ctx, request.RuntimeRoot)
 		if loadErr == nil {
 			_ = platformServiceAction(ctx, oldRuntime.root, "restart")
-			if oldRuntime.mode != "none" {
-				_ = startTunnel(ctx, oldRuntime)
-			}
+			// 回滚同样只恢复原来的运行状态，不改运行意图。
+			_ = restoreTunnelAfterCoreRestart(ctx, oldRuntime, tunnelWasActive)
 		}
 		if restoreErr != nil {
 			return fmt.Errorf("%w；同时恢复配置失败: %v", cause, restoreErr)
@@ -169,10 +182,17 @@ func platformUpdateConfig(ctx context.Context, request ConfigUpdateRequest) erro
 	if err := platformServiceAction(ctx, runtime.root, "restart"); err != nil {
 		return rollback(err)
 	}
-	if runtime.mode != "none" {
-		if err := startTunnel(ctx, runtime); err != nil {
-			return rollback(err)
-		}
+	if err := restoreTunnelAfterCoreRestart(ctx, runtime, tunnelWasActive); err != nil {
+		return rollback(err)
 	}
 	return nil
+}
+
+// restoreTunnelAfterCoreRestart 只在保存设置前隧道本来就在运行时才把它带回运行态，
+// 并且不改任何运行意图：手动停止的保持停止，关闭了开机自启的仍然只是一次性运行。
+func restoreTunnelAfterCoreRestart(ctx context.Context, runtime tunnelRuntime, wasActive bool) error {
+	if !wasActive || runtime.mode == "none" {
+		return nil
+	}
+	return startTunnel(ctx, runtime)
 }
