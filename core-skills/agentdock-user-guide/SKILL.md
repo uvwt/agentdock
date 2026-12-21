@@ -116,12 +116,12 @@ AgentDock Core 在启动时从**进程环境**读取运行配置。不同发行�
 
 - 分清两套入口：`agentdock` 是已安装实例的 CLI；`install.sh` 负责安装、修复、重配和卸载。脚本能力随版本变化：当前 `main` 的脚本支持 `--reconfigure`，v1.2.0 正式版脚本没有（会报未知参数）。使用前用 `sh install.sh --help` 确认脚本能力，用 `agentdock <子命令> --help` 确认 CLI 能力。
 - 路径与权限：Linux 标准系统安装的程序在 `/opt/agentdock/bin/agentdock`，CLI 链接在 `/usr/local/bin/agentdock`（不在 PATH 时用完整路径），运行配置在 `/etc/agentdock`，状态和默认工作目录在 `/srv/agentdock`；服务、更新、配对等命令通常需要 `sudo`。macOS 命令行安装的默认 CLI 是 `~/.local/bin/agentdock`，运行配置在 `~/Library/Application Support/AgentDock`，状态和默认工作目录是 `~/.agentdock`、`~/AgentDock`。自定义目录或多实例加 `--runtime-root <dir>`（或 `AGENTDOCK_RUNTIME_ROOT`）；状态目录用 `--agentdock-home <dir>`。不要承诺无参数的安装路径发现对所有布局都有效。
-- 查询与启停/重启：Linux 用 `sudo systemctl status agentdock --no-pager` / `restart`（OpenRC 用 `sudo rc-service agentdock status|restart`）或 `sudo agentdock service status|restart`；macOS CLI 用 `~/.local/bin/agentdock service status|restart`。桌面客户端用控制面板或菜单栏。
+- 查询与启停/重启：Linux 用 `sudo systemctl status agentdock --no-pager` 和 `sudo systemctl restart agentdock`（OpenRC 用 `sudo rc-service agentdock status|restart`）或 `sudo agentdock service status|restart`；macOS CLI 用 `~/.local/bin/agentdock service status|restart`。桌面客户端用控制面板或菜单栏。
 - 检查与执行更新：先 `sudo agentdock update --check`，再 `sudo agentdock update`（macOS CLI 去掉 sudo 并用完整路径）。更新保留任务、Skill、配置和工作目录；桌面用应用内更新，Windows 用控制面板更新。
 - NexusDock 配对/状态：标准 Linux 服务安装用 `sudo agentdock nexus pair --endpoint https://mcp.nexusdock.co --code '<一次性配对码>'`，再用 `sudo agentdock nexus status` 查询；重新配对必须用新配对码并会替换节点身份。
-- Tunnel：`sudo agentdock tunnel status`、`restart`、`regenerate`；`regenerate` 只更换临时公网地址并保留凭据。
+- Tunnel：`sudo agentdock tunnel status|restart|regenerate`；`regenerate` 只更换临时公网地址并保留凭据。
 - 修改连接：已安装的 Unix 安装用支持 `--reconfigure` 的安装脚本；普通重跑已配置安装会保留当前设置、不会重新询问。`--reconfigure` 保留用户数据并重新询问 NexusDock/Tunnel，重新配对需新码替换节点身份，`--nexus none` 保留现有身份，`--tunnel none` 关闭 Tunnel；脚本不支持 `--reconfigure` 时按其 `--help` 中的显式 `--nexus`/`--tunnel` 参数修改。图形桌面和 Windows 在控制面板配置连接。
-- 卸载与彻底删除：Unix 上 `sh install.sh --uninstall` 移除程序/服务并保留用户数据（macOS CLI 会移除运行配置）；`--uninstall --purge-config` 额外删除运行配置文件（含凭据）；`--uninstall --purge-data` 还会删除用户状态和默认工作目录，不可恢复。`agentdock uninstall` 面向显式路径的高级布局；`agentdock uninstall --purge` 仅当前 `main` CLI 提供（v1.2.0 没有），从落盘状态找路径，在标准 Linux 布局可能失败并要求显式参数。彻底删除前必须提醒备份；不要建议手删文件或绕过校验。Windows/桌面使用系统或应用内卸载入口，不套用这些参数。详细命令见 `references/linux.md`、`references/macos.md`、`references/windows.md`。
+- 卸载与彻底删除：Linux 上 `sh install.sh --uninstall` 移除程序、CLI 链接和服务，保留 `/etc/agentdock` 运行配置以及用户状态和默认工作目录；`--uninstall --purge-config` 才会额外删除 `agentdock.env` 等运行配置（含凭据）而仍保留用户状态和工作目录；`--uninstall --purge-data` 还会删除用户状态和默认工作目录，不可恢复。macOS 命令行卸载在普通卸载时就会移除运行配置和日志，除非加 `--purge-data`，用户状态和默认工作目录都会保留。`agentdock uninstall` 面向显式路径的高级布局；`agentdock uninstall --purge` 仅当前 `main` CLI 提供（v1.2.0 没有），从落盘状态找路径，在标准 Linux 布局可能失败并要求显式参数。彻底删除前必须提醒备份；不要建议手删文件或绕过校验。Windows/桌面使用系统或应用内卸载入口，不套用这些参数。详细命令见 `references/linux.md`、`references/macos.md`、`references/windows.md`。
 
 ## 标准处理流程
 

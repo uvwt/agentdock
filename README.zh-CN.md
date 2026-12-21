@@ -80,7 +80,7 @@ AgentDock 是连接 AI 助手与真实设备的桥梁，让 AI 在你的电脑�
 
 ### 连接设备
 
-Linux 或 macOS 命令行安装后，用 `agentdock` 管理已安装的服务（Linux 用 root/sudo；macOS CLI 如果 `~/.local/bin` 不在 `PATH` 中请写 `~/.local/bin/agentdock`）：`agentdock service status` 或 `restart`，`agentdock update --check` 后再执行 `agentdock update`，`agentdock nexus pair --endpoint https://mcp.nexusdock.co --code <pairing-code>` 和 `agentdock nexus status`，以及 `agentdock tunnel status`。默认值、PATH 假设和退路见 [Linux 与服务器](https://docs.nexusdock.co/zh-CN/docs/operations/linux)。
+Linux 或 macOS 命令行安装后，用 `agentdock` 管理已安装的服务（Linux 用 root/sudo；macOS CLI 如果 `~/.local/bin` 不在 `PATH` 中请写 `~/.local/bin/agentdock`）：`agentdock service status` 或 `agentdock service restart`，`agentdock update --check` 后再执行 `agentdock update`，`agentdock nexus pair --endpoint https://mcp.nexusdock.co --code '<pairing-code>'`（把 `<pairing-code>` 替换为 NexusDock 设备页的一次性配对码）和 `agentdock nexus status`，以及 `agentdock tunnel status`。默认值、PATH 假设和退路见 [Linux 与服务器](https://docs.nexusdock.co/zh-CN/docs/operations/linux)。
 
 需要修改 NexusDock 或 Cloudflare Tunnel 设置但不想卸载或清空用户数据时，带 `--reconfigure` 重新运行安装脚本。v1.2.0 正式版安装脚本不包含 `--reconfigure`，该参数在当前 `main` 分支脚本中，使用前请先下载并检查 `--help`。普通重跑会保留当前设置、不会重新询问；重配会保留用户数据，重新配对需要新的一次性配对码并替换节点身份，`--nexus none` 跳过配对并保留现有身份，`--tunnel none` 关闭 Tunnel。完整步骤和平台差异见 [Linux 与服务器](https://docs.nexusdock.co/zh-CN/docs/operations/linux) 和 [桌面端高级设置](https://docs.nexusdock.co/zh-CN/docs/operations/desktop)。
 
@@ -121,7 +121,7 @@ AgentDock 使用 MCP Streamable HTTP。下面是本地连接的通用配置示�
 
 ## 命令行帮助
 
-每个子命令都支持 `--help`，帮助写到标准输出并以退出码 0 结束。请用你手头实际安装的二进制确认参数：
+子命令支持 `--help`。当前 `main` 的 CLI 会把帮助写到标准输出并以退出码 0 结束；v1.2.0 的 CLI 并不统一，例如 `agentdock uninstall --help` 写到标准错误并以退出码 1 结束，而 `agentdock nexus --help` 写到标准输出。请直接读取输出内容，不要只依赖退出码，并用你手头实际安装的二进制确认参数：
 
 ```bash
 agentdock --help
@@ -130,7 +130,7 @@ agentdock uninstall --help
 
 顶层服务参数用单横线（`-host`、`-port`、`-stdio`），子命令参数用双横线（`--install-root`）。这两套写法被启动脚本和安装脚本依赖，不能互换。
 
-卸载参数因工具、版本和平台而异。Unix 上带 `--uninstall` 重跑安装脚本会移除程序和服务、保留用户数据；`--purge-config` 还会删除运行配置，`--purge-data` 则会连同状态和默认工作目录一起删除。`agentdock uninstall` 是面向高级布局、需要显式路径的命令；`agentdock uninstall --purge` 仅当前 `main` 分支 CLI 提供（v1.2.0 没有），会读取落盘的安装路径，在标准 Linux 布局下可能停下来要求显式参数。彻底删除类操作不可恢复，执行前先备份并阅读文档。Windows 和桌面应用不使用这些 Unix 参数，请使用应用内或系统卸载入口。
+卸载参数因工具、版本和平台而异。Linux 上带 `--uninstall` 重跑安装脚本会移除程序、CLI 链接和服务，同时保留运行配置、用户状态和默认工作目录；`--purge-config` 还会删除 `agentdock.env` 等运行配置，`--purge-data` 则会连同用户状态和默认工作目录一起删除。macOS 命令行卸载在普通卸载时就会移除运行配置和日志，除非使用 `--purge-data`，用户状态和默认工作目录都会保留。`agentdock uninstall` 是面向高级布局、需要显式路径的命令；`agentdock uninstall --purge` 仅当前 `main` 分支 CLI 提供（v1.2.0 没有），会读取落盘的安装路径，在标准 Linux 布局下可能停下来要求显式参数。彻底删除类操作不可恢复，执行前先备份并阅读文档。Windows 和桌面应用不使用这些 Unix 参数，请使用应用内或系统卸载入口。
 
 ## 运行目录
 

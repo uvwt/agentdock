@@ -77,7 +77,7 @@ See [Install AgentDock](https://docs.nexusdock.co/docs/getting-started/install) 
 
 ### Connect your device
 
-On Linux or macOS command-line installations, manage the installed service with `agentdock` (run as root on Linux; on macOS CLI use `~/.local/bin/agentdock` if it is not in `PATH`): `agentdock service status` or `restart`, `agentdock update --check` then `agentdock update`, `agentdock nexus pair --endpoint https://mcp.nexusdock.co --code <pairing-code>` and `agentdock nexus status`, and `agentdock tunnel status`. See [Linux and servers](https://docs.nexusdock.co/docs/operations/linux) for defaults, PATH assumptions, and fallbacks.
+On Linux or macOS command-line installations, manage the installed service with `agentdock` (run as root on Linux; on macOS CLI use `~/.local/bin/agentdock` if it is not in `PATH`): `agentdock service status` or `agentdock service restart`, `agentdock update --check` then `agentdock update`, `agentdock nexus pair --endpoint https://mcp.nexusdock.co --code '<pairing-code>'` (replace `<pairing-code>` with the one-time code from the NexusDock device page) and `agentdock nexus status`, and `agentdock tunnel status`. See [Linux and servers](https://docs.nexusdock.co/docs/operations/linux) for defaults, PATH assumptions, and fallbacks.
 
 To change NexusDock or Cloudflare Tunnel settings without uninstalling or clearing user data, rerun the installer with `--reconfigure`. The v1.2.0 release installer does not include `--reconfigure`; it is in the current `main` script, so download it and check `--help` first. A plain rerun keeps current settings and does not ask again; reconfiguring keeps user data and needs a fresh pairing code to replace the node identity, `--nexus none` skips pairing and keeps the current identity, and `--tunnel none` disables the Tunnel. See [Linux and servers](https://docs.nexusdock.co/docs/operations/linux) and [Desktop advanced settings](https://docs.nexusdock.co/docs/operations/desktop) for step-by-step details and platform differences.
 
@@ -117,7 +117,7 @@ See the [documentation](https://docs.nexusdock.co/) for configuration and usage 
 
 ## Command-line help
 
-Every subcommand supports `--help`, which prints to stdout and exits with code 0. Check the flags from the binary you actually have:
+Subcommands accept `--help`. The current `main` CLI writes help to stdout and exits with code 0; the v1.2.0 CLI is not consistent—for example `agentdock uninstall --help` writes to stderr and exits with code 1, while `agentdock nexus --help` writes to stdout. Read the output rather than relying on the exit code, and check the flags from the binary you actually have:
 
 ```bash
 agentdock --help
@@ -126,7 +126,7 @@ agentdock uninstall --help
 
 Top-level service flags use a single dash (`-host`, `-port`, `-stdio`) while subcommand flags use a double dash (`--install-root`). Startup and install scripts depend on both styles, so they are not interchangeable.
 
-Uninstall options differ by tool, version, and platform. On Unix, rerunning the installer with `--uninstall` removes the program and service while keeping user data; `--purge-config` also removes runtime configuration, and `--purge-data` also deletes state and the default working directory. `agentdock uninstall` is an advanced command with explicit paths, and `agentdock uninstall --purge` (current `main` CLI only; not in v1.2.0) reads recorded install paths and can stop and ask for explicit flags on the standard Linux layout. Purge operations are irreversible—back up first and see the documentation. Windows and desktop apps use their in-app or system uninstaller instead of these Unix flags.
+Uninstall options differ by tool, version, and platform. On Linux, rerunning the installer with `--uninstall` removes the program, CLI link, and service while keeping runtime configuration, user state, and the default working directory; `--purge-config` also removes runtime configuration such as `agentdock.env`, and `--purge-data` also deletes user state and the default working directory. On macOS the command-line uninstall removes runtime configuration and logs on any uninstall, and keeps user state and the default working directory unless `--purge-data` is used. `agentdock uninstall` is an advanced command with explicit paths, and `agentdock uninstall --purge` (current `main` CLI only; not in v1.2.0) reads recorded install paths and can stop and ask for explicit flags on the standard Linux layout. Purge operations are irreversible—back up first and see the documentation. Windows and desktop apps use their in-app or system uninstaller instead of these Unix flags.
 
 ## Runtime directories
 
