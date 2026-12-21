@@ -8,7 +8,9 @@ param(
     [ValidateSet('legacy', 'preserve', 'enabled', 'disabled')]
     [string] $StartupMode = 'legacy',
     [switch] $ConfigurePublicAccess,
-    [int] $Port = 0,
+    # $null means "not specified": the installer keeps the port the deployment already uses.
+    # An explicit value (including 0) is always validated, so 0 can never silently mean "default".
+    [Nullable[int]] $Port = $null,
     [string] $AuthToken = '',
     [ValidateSet('auto', 'none', 'quick', 'named')]
     [string] $TunnelMode = 'auto',
@@ -999,8 +1001,9 @@ try {
     Add-Type -AssemblyName System.Security
     $setupRuntimeLauncherPath = Join-Path $PSScriptRoot 'launch-windows-process.ps1'
 
-    # 0 means the caller did not specify a port: keep the port of the existing deployment.
-    if ($Port -ne 0 -and ($Port -lt 1 -or $Port -gt 65535)) {
+    # $null means the caller did not specify a port: keep the port of the existing deployment.
+    # Any explicit value must be valid, including an explicit 0.
+    if ($null -ne $Port -and ($Port -lt 1 -or $Port -gt 65535)) {
         throw 'Port must be between 1 and 65535.'
     }
     if ([string]::IsNullOrWhiteSpace($InstallDir)) {
@@ -1692,7 +1695,7 @@ exit `$LASTEXITCODE
             '--defer-commit'
         )
         # Only forward --port when it was given; the engine keeps the existing port otherwise.
-        if ($Port -ne 0) {
+        if ($null -ne $Port) {
             $engineArgs += @('--port', "$Port")
         }
         if ($effectivePrivilegeMode -eq 'elevated') {

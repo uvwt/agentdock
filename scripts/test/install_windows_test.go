@@ -1397,14 +1397,22 @@ func TestInstallWindowsKeepsExistingPortUnlessCallerSpecifiesOne(t *testing.T) {
 
 	// Regression for agentdock#285: omitting -Port must keep a custom port instead of
 	// silently rewriting it to 8765 while the Core keeps listening on the old one.
-	if !strings.Contains(script, "[int] $Port = 0,") {
+	// The default must be an absent value, never a sentinel that an explicit -Port 0
+	// could collide with, otherwise explicit 0 silently skips validation.
+	if !strings.Contains(script, "[Nullable[int]] $Port = $null,") {
 		t.Fatal("install.ps1 must treat an omitted -Port as unspecified instead of defaulting to 8765")
 	}
 	if strings.Contains(script, "[int] $Port = 8765,") {
 		t.Fatal("install.ps1 must not default -Port to 8765; that overwrites custom ports on upgrade")
 	}
-	if !strings.Contains(script, "if ($Port -ne 0 -and ($Port -lt 1 -or $Port -gt 65535)) {") {
-		t.Fatal("install.ps1 must only validate -Port when the caller supplied one")
+	if strings.Contains(script, "$Port -ne 0") {
+		t.Fatal("install.ps1 must not use 0 as the 'not specified' sentinel; explicit -Port 0 must fail validation")
+	}
+	if !strings.Contains(script, "if ($null -ne $Port -and ($Port -lt 1 -or $Port -gt 65535)) {") {
+		t.Fatal("install.ps1 must validate any explicit -Port, including an explicit 0")
+	}
+	if !strings.Contains(script, "throw 'Port must be between 1 and 65535.'") {
+		t.Fatal("install.ps1 must keep the port validation message the installer gate asserts")
 	}
 
 	// The engine keeps the existing port, so --port may only be forwarded explicitly.
@@ -1415,7 +1423,7 @@ func TestInstallWindowsKeepsExistingPortUnlessCallerSpecifiesOne(t *testing.T) {
 	if got := strings.Count(script, explicitPort); got != 1 {
 		t.Fatalf("install.ps1 must forward --port exactly once and only when specified; got %d", got)
 	}
-	guard := strings.Index(script, "if ($Port -ne 0) {")
+	guard := strings.Index(script, "if ($null -ne $Port) {")
 	portForward := strings.Index(script, explicitPort)
 	if guard < 0 || portForward < guard {
 		t.Fatal("install.ps1 must guard --port forwarding with an explicit -Port check")
