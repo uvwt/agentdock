@@ -52,7 +52,7 @@ func (driver *WindowsDriver) PrepareTrial(ctx context.Context, transaction updat
 	// 所有停止动作都仍通过 source generation 执行。只有旧 Core/Tunnel/Tray
 	// 完整退出后才切 active pointer，避免同一端口被两个 generation 竞争。
 	if plan.TunnelWasRunning {
-		if err := driver.runStableCore(ctx, "tunnel", "stop", "--runtime-root", driver.root); err != nil {
+		if err := desktopruntime.QuiesceWindowsTunnel(ctx, driver.root); err != nil {
 			return fmt.Errorf("stop source tunnel: %w", err)
 		}
 	}
@@ -137,7 +137,7 @@ func (driver *WindowsDriver) Rollback(ctx context.Context, transaction updateeng
 
 	// rollback 必须幂等。无论断电时 pointer 已经切到 target 还是仍在 source，
 	// 先尽力停止两个 generation 的运行进程，再把唯一 active pointer 写回 source。
-	_ = driver.runStableCore(ctx, "tunnel", "stop", "--runtime-root", driver.root)
+	_ = desktopruntime.QuiesceWindowsTunnel(ctx, driver.root)
 	_ = driver.runStableCore(ctx, "service", "stop", "--runtime-root", driver.root)
 	_ = desktopruntime.StopBinaryProcesses(ctx, driver.layout.GenerationTray(transaction.TargetVersion), 15*time.Second)
 

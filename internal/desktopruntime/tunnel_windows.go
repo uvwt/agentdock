@@ -13,9 +13,11 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unsafe"
 
 	"golang.org/x/sys/windows"
 
+	"github.com/uvwt/agentdock/internal/fs/processlock"
 	processcontrol "github.com/uvwt/agentdock/internal/process"
 )
 
@@ -175,7 +177,7 @@ func platformTunnelStatus(ctx context.Context, runtimeRoot string) (TunnelStatus
 			return TunnelStatus{}, err
 		}
 	}
-	startupEnabled, err := tunnelAutostartEnabled(runtime.manifest)
+	startupEnabled, err := tunnelAutostartEnabled(runtime)
 	if err != nil {
 		return TunnelStatus{}, fmt.Errorf("读取 Tunnel 开机启动状态失败: %w", err)
 	}
@@ -212,6 +214,11 @@ func platformTunnelStatus(ctx context.Context, runtimeRoot string) (TunnelStatus
 }
 
 func platformTunnelAction(ctx context.Context, runtimeRoot, action string) error {
+	lease, err := processlock.Acquire(ctx, tunnelOperationLockPath(runtimeRoot))
+	if err != nil {
+		return err
+	}
+	defer lease.Release()
 	runtime, err := loadTunnelRuntime(ctx, runtimeRoot)
 	if err != nil {
 		return err
@@ -220,6 +227,11 @@ func platformTunnelAction(ctx context.Context, runtimeRoot, action string) error
 	case "start":
 		return startTunnel(ctx, runtime)
 	case "stop":
+		if runtime.mode == "named" {
+			if err := pauseNamedTunnel(runtime); err != nil {
+				return err
+			}
+		}
 		return stopTunnel(ctx, runtime)
 	case "restart":
 		if runtime.mode == "quick" {
@@ -237,6 +249,32 @@ func platformTunnelAction(ctx context.Context, runtimeRoot, action string) error
 	default:
 		return fmt.Errorf("不支持的 Tunnel 操作：%s", action)
 	}
+}
+
+// QuiesceWindowsTunnel stops the running processes during an update. The
+// arbiter holds the update lock until commit or rollback, so Core waits.
+func QuiesceWindowsTunnel(ctx context.Context, runtimeRoot string) error {
+	lease, err := processlock.Acquire(ctx, tunnelOperationLockPath(runtimeRoot))
+	if err != nil {
+		return err
+	}
+	defer lease.Release()
+	runtime, err := loadTunnelRuntime(ctx, runtimeRoot)
+	if err != nil {
+		return err
+	}
+	return stopTunnel(ctx, runtime)
+}
+
+func pauseNamedTunnel(runtime tunnelRuntime) error {
+	intent, err := readNamedTunnelIntent(runtime)
+	if err != nil || intent == tunnelRunDisabled {
+		return err
+	}
+	if err := writeNamedTunnelIntent(runtime, tunnelRunStopped); err != nil {
+		return err
+	}
+	return retireNamedTunnelRunValue(runtime)
 }
 
 type tunnelLogCursors struct {
@@ -263,6 +301,17 @@ func startTunnel(ctx context.Context, runtime tunnelRuntime) error {
 	if strings.TrimSpace(runtime.manifest.CloudflaredBinary) == "" {
 		if err := prepareCloudflaredRuntime(ctx, &runtime); err != nil {
 			return err
+		}
+	}
+	if runtime.mode == "named" {
+		intent, err := readNamedTunnelIntent(runtime)
+		if err != nil {
+			return err
+		}
+		if intent != tunnelRunDisabled {
+			if err := setTunnelAutostart(runtime, true); err != nil {
+				return err
+			}
 		}
 	}
 
@@ -375,6 +424,23 @@ func launchCloudflared(runtime tunnelRuntime) error {
 		CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.DETACHED_PROCESS,
 	}
 	processcontrol.Configure(command)
+	if runtime.mode == "named" {
+		// Core 可能以管理员身份运行。隧道保持安装用户的普通权限，
+		// 也不继承 Core 已加载的 MCP 和 OAuth 凭据。
+		command.Env = os.Environ()
+		for _, name := range managedCoreEnvironment {
+			command.Env = environmentWithout(command.Env, name)
+		}
+		command.Env = environmentWithout(command.Env, "TUNNEL_TOKEN")
+		userToken, err := namedTunnelUserToken()
+		if err != nil {
+			return err
+		}
+		if userToken != 0 {
+			defer userToken.Close()
+			command.SysProcAttr.Token = syscall.Token(userToken)
+		}
+	}
 	if err := command.Start(); err != nil {
 		return fmt.Errorf("启动 cloudflared 监督进程失败: %w", err)
 	}
@@ -382,6 +448,29 @@ func launchCloudflared(runtime tunnelRuntime) error {
 		return fmt.Errorf("释放 cloudflared 监督进程句柄失败: %w", err)
 	}
 	return nil
+}
+
+func namedTunnelUserToken() (windows.Token, error) {
+	// TokenElevationTypeFull 表示存在一对 UAC 令牌。Default 账号只有一个
+	// 令牌，原登录启动项也是以同一令牌运行。
+	const tokenElevationTypeFull = 2
+	token := windows.GetCurrentProcessToken()
+	var kind, length uint32
+	if err := windows.GetTokenInformation(token, windows.TokenElevationType, (*byte)(unsafe.Pointer(&kind)), uint32(unsafe.Sizeof(kind)), &length); err != nil {
+		return 0, fmt.Errorf("读取隧道启动令牌类型失败: %w", err)
+	}
+	if kind != tokenElevationTypeFull {
+		return 0, nil
+	}
+	userToken, err := token.GetLinkedToken()
+	if err != nil {
+		return 0, fmt.Errorf("获取隧道的普通权限用户令牌失败: %w", err)
+	}
+	if userToken.IsElevated() {
+		_ = userToken.Close()
+		return 0, errors.New("无法以普通权限启动固定域名隧道")
+	}
+	return userToken, nil
 }
 
 func cloudflaredCommand(ctx context.Context, runtime tunnelRuntime) (*exec.Cmd, error) {

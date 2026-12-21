@@ -580,6 +580,9 @@ func stageWindowsPayload(request Request, journal *rollbackJournal) (stagedInsta
 	if err != nil {
 		return stagedInstall{}, err
 	}
+	if err := journal.Snapshot(filepath.Join(request.RuntimeRoot, "named-tunnel-intent.txt")); err != nil {
+		return stagedInstall{}, err
+	}
 	// 必须在 target trial pointer 发布之前记录旧 Core/Tunnel 运行态，否则 status 会解析到
 	// 新 generation，失败回滚时就无法知道是否应重启 known-good source。
 	if err := snapshotWindowsRuntimeState(request, journal); err != nil {
