@@ -10,13 +10,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/uvwt/agentdock/internal/desktopruntime"
 	processcontrol "github.com/uvwt/agentdock/internal/process"
 	"github.com/uvwt/agentdock/internal/updateengine"
-	"golang.org/x/sys/windows"
 )
 
 type WindowsDriver struct {
@@ -102,11 +100,12 @@ func (driver *WindowsDriver) VerifyTrial(ctx context.Context, transaction update
 	}
 
 	// Tunnel/public access is a soft dependency and is intentionally excluded from trial
-	// verification. It is restarted asynchronously only after the active pointer is committed.
+	// verification. It is resumed after the active pointer is committed, and only while the
+	// user's run intent still allows automatic recovery.
 	return nil, nil
 }
 
-func (driver *WindowsDriver) Commit(_ context.Context, transaction updateengine.Transaction) error {
+func (driver *WindowsDriver) Commit(ctx context.Context, transaction updateengine.Transaction) error {
 	plan, err := driver.plan(transaction)
 	if err != nil {
 		return err
@@ -123,7 +122,9 @@ func (driver *WindowsDriver) Commit(_ context.Context, transaction updateengine.
 		return err
 	}
 	if plan.TunnelWasRunning {
-		_ = driver.startTunnelAfterCommit()
+		// 不能用用户手动启动入口恢复：它会把 stopped 改回 enabled。这里只按当前
+		// 运行意图恢复进程，用户在这次升级里点过停止就保持关闭。
+		_ = desktopruntime.ResumeWindowsTunnelAfterTransaction(ctx, driver.root)
 	}
 	return nil
 }
@@ -164,7 +165,7 @@ func (driver *WindowsDriver) Rollback(ctx context.Context, transaction updateeng
 		}
 	}
 	if plan.TunnelWasRunning {
-		_ = driver.startTunnelAfterCommit()
+		_ = desktopruntime.ResumeWindowsTunnelAfterTransaction(ctx, driver.root)
 	}
 	return errors.Join(rollbackErrors...)
 }
@@ -210,23 +211,6 @@ func (driver *WindowsDriver) runStableCore(ctx context.Context, args ...string) 
 			return err
 		}
 		return fmt.Errorf("%w: %s", err, message)
-	}
-	return nil
-}
-
-func (driver *WindowsDriver) startTunnelAfterCommit() error {
-	command := exec.Command(driver.layout.TrayShim(), "--start-tunnel", "--runtime-root", driver.root)
-	command.Dir = driver.root
-	command.SysProcAttr = &syscall.SysProcAttr{
-		HideWindow:    true,
-		CreationFlags: windows.CREATE_NEW_PROCESS_GROUP | windows.DETACHED_PROCESS,
-	}
-	processcontrol.Configure(command)
-	if err := command.Start(); err != nil {
-		return fmt.Errorf("start Tunnel recovery proxy: %w", err)
-	}
-	if err := command.Process.Release(); err != nil {
-		return fmt.Errorf("release Tunnel recovery proxy: %w", err)
 	}
 	return nil
 }
