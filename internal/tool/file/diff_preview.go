@@ -3,6 +3,7 @@ package file
 import (
 	"bytes"
 	"fmt"
+	"strconv"
 	"strings"
 
 	anchoreddiff "github.com/rogpeppe/go-internal/diff"
@@ -33,23 +34,72 @@ func unifiedDiffPreview(path, oldContent, newContent string, maxBytes int) (stri
 	return truncated.Text, truncated.Truncated, stats, nil
 }
 
+// countDiffStats counts changed lines in a unified diff. Hunk line counts from
+// the @@ headers decide which lines are content, so a deleted line "-- x" or an
+// added line "++ x" is not mistaken for a ---/+++ file header. Files are counted
+// once per file section that has at least one inserted or deleted line.
 func countDiffStats(diffText string) diffStats {
 	stats := diffStats{}
-	if strings.TrimSpace(diffText) == "" {
-		return stats
+	oldLeft, newLeft := 0, 0
+	fileChanged := false
+	flush := func() {
+		if fileChanged {
+			stats.FilesChanged++
+		}
+		fileChanged = false
 	}
 	for _, line := range strings.Split(diffText, "\n") {
-		switch {
-		case strings.HasPrefix(line, "+++ ") || strings.HasPrefix(line, "--- "):
+		if oldLeft > 0 || newLeft > 0 {
+			switch {
+			case line == "" || line[0] == ' ':
+				oldLeft--
+				newLeft--
+				continue
+			case line[0] == '-':
+				oldLeft--
+				stats.Deletions++
+				fileChanged = true
+				continue
+			case line[0] == '+':
+				newLeft--
+				stats.Insertions++
+				fileChanged = true
+				continue
+			case line[0] == '\\':
+				continue
+			}
+			// Not a hunk line: the hunk was shorter than its header claimed.
+			oldLeft, newLeft = 0, 0
+		}
+		if strings.HasPrefix(line, "@@ ") {
+			if o, n, ok := parseHunkCounts(line); ok {
+				oldLeft, newLeft = o, n
+			}
 			continue
-		case strings.HasPrefix(line, "+"):
-			stats.Insertions++
-		case strings.HasPrefix(line, "-"):
-			stats.Deletions++
+		}
+		if strings.HasPrefix(line, "diff --git ") || strings.HasPrefix(line, "--- ") {
+			flush()
 		}
 	}
-	if stats.Insertions > 0 || stats.Deletions > 0 {
-		stats.FilesChanged = 1
-	}
+	flush()
 	return stats
+}
+
+// parseHunkCounts reads the old and new line counts from "@@ -a[,b] +c[,d] @@".
+func parseHunkCounts(header string) (int, int, bool) {
+	fields := strings.Fields(header)
+	if len(fields) < 3 || !strings.HasPrefix(fields[1], "-") || !strings.HasPrefix(fields[2], "+") {
+		return 0, 0, false
+	}
+	count := func(span string) (int, bool) {
+		_, length, found := strings.Cut(span[1:], ",")
+		if !found {
+			return 1, true
+		}
+		n, err := strconv.Atoi(length)
+		return n, err == nil && n >= 0
+	}
+	o, okOld := count(fields[1])
+	n, okNew := count(fields[2])
+	return o, n, okOld && okNew
 }

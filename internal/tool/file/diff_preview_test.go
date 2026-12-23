@@ -93,3 +93,51 @@ func TestUnifiedDiffPreviewReturnsEmptyForIdenticalContent(t *testing.T) {
 		t.Fatalf("preview = %q, truncated = %v, stats = %#v", preview, truncated, stats)
 	}
 }
+
+func TestUnifiedDiffPreviewCountsLinesThatLookLikeFileHeaders(t *testing.T) {
+	tests := []struct {
+		name string
+		old  string
+		new  string
+		want diffStats
+	}{
+		{name: "deleted sql comment", old: "-- drop me\nkeep\n", new: "keep\n", want: diffStats{FilesChanged: 1, Deletions: 1}},
+		{name: "added increment", old: "keep\n", new: "keep\n++ x\n", want: diffStats{FilesChanged: 1, Insertions: 1}},
+		{name: "replaced comment", old: "-- old\n", new: "++ new\n", want: diffStats{FilesChanged: 1, Insertions: 1, Deletions: 1}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			_, _, stats, err := unifiedDiffPreview("example.sql", test.old, test.new, 65536)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stats != test.want {
+				t.Fatalf("stats = %#v, want %#v", stats, test.want)
+			}
+		})
+	}
+}
+
+func TestCountDiffStatsMultiFileGitPatch(t *testing.T) {
+	patch := "diff --git a/one.sql b/one.sql\n" +
+		"index 1111111..2222222 100644\n" +
+		"--- a/one.sql\n" +
+		"+++ b/one.sql\n" +
+		"@@ -1,2 +1,1 @@\n" +
+		"--- drop me\n" +
+		" keep\n" +
+		"diff --git a/two.txt b/two.txt\n" +
+		"index 3333333..4444444 100644\n" +
+		"--- a/two.txt\n" +
+		"+++ b/two.txt\n" +
+		"@@ -1 +1,2 @@\n" +
+		" keep\n" +
+		"+++ added\n" +
+		"diff --git a/three.txt b/three.txt\n" +
+		"old mode 100644\n" +
+		"new mode 100755\n"
+	want := diffStats{FilesChanged: 2, Insertions: 1, Deletions: 1}
+	if got := countDiffStats(patch); got != want {
+		t.Fatalf("countDiffStats() = %#v, want %#v", got, want)
+	}
+}
